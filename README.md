@@ -252,6 +252,9 @@ Uso personal. Modificar a gusto.
 
 ## 📜 Changelog
 
+### v88
+- **⇄ Reemplazos bien a la vista**: antes era sólo un circulito con una flecha. Ahora el día lleva la etiqueta roja **"⇄ REEMPLAZO"**, en el mes el que entra aparece en lugar del original con borde rojo punteado y ⇄, y abajo una franja dice quién va por quién (**"⇄ Martinez x Ibañez"**, o "(apoyo)" si el reemplazo es del equipo de apoyo). En la vista Semana se marca igual (el select sigue mostrando al original para poder editarlo). En el celular la etiqueta queda como ⇄ y la franja muestra sólo quién entra.
+
 ### v87
 - **🐛 Rotación de findes al volver de la feria**: febrero 2027 repetía los equipos de los últimos findes de diciembre y hasta ponía dos veces al mismo equipo. Los findes de enero (feria, con parejas mezcladas) se metían en la rotación y desplazaban a los de diciembre. Ahora **enero y julio quedan fuera de las reglas** y febrero sigue la rueda exactamente donde la dejó diciembre: 1 equipo por finde hasta completar todos.
   - Se sacó el bloqueo "quien hizo finde en la feria no hace finde en el mes siguiente", que justamente rompía la rueda.

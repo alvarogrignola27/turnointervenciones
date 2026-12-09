@@ -2,7 +2,7 @@
 // Turnos de Intervenciones — App principal
 // ============================================================
 
-const APP_VERSION = '87';
+const APP_VERSION = '88';
 
 // Llamada por el código en index.html cuando el SW detecta una versión nueva
 // (a través de updatefound + statechange === 'installed'). Muestra:
@@ -3071,6 +3071,7 @@ function makePill(name, opts = {}) {
   const pill = document.createElement('span');
   pill.className = cls;
   if (name) {
+    pill.dataset.name = name;
     pill.textContent = opts.abbrev ? abbrev(name) : name;
     pill.style.background = colorFor(name);
     pill.style.color = textColorFor(name);
@@ -3318,6 +3319,38 @@ function filtersActive() {
 }
 
 // ---------- Render: VIEW MONTH ----------
+// v88: marca los reemplazos dentro de un día (mes y semana).
+// swap: en el mes (sólo lectura) el pill del original pasa a mostrar a quien lo
+// reemplaza. En la semana los pills son selects editables: ahí sólo se marca.
+function marcarReemplazos(cont, reps, slots, opts = {}) {
+  const enDia = new Set((slots || []).flatMap(s => [s && s[0], s && s[1]]).filter(Boolean));
+  reps.forEach(r => {
+    if (!r || !r.original || !r.replacement) return;
+    if (opts.swap) {
+      cont.querySelectorAll('[data-name]').forEach(p => {
+        if (p.dataset.name !== r.original || p.dataset.rep) return;
+        p.dataset.rep = '1';
+        p.textContent = '⇄ ' + abbrev(r.replacement);
+        p.style.background = colorFor(r.replacement);
+        p.style.color = textColorFor(r.replacement);
+        p.classList.add('pill-rep');
+        p.title = `${r.replacement} reemplaza a ${r.original}`;
+      });
+    } else {
+      cont.querySelectorAll('select.pill-edit, [data-name]').forEach(p => {
+        const n = p.tagName === 'SELECT' ? p.value : p.dataset.name;
+        if (n === r.original) { p.classList.add('pill-rep'); p.title = `${r.replacement} reemplaza a ${r.original}`; }
+      });
+    }
+    const strip = document.createElement('div');
+    strip.className = 'rep-strip';
+    const ap = !enDia.has(r.original);
+    strip.innerHTML = `<b>⇄ ${escapeHtml(r.replacement)}</b><span> x ${escapeHtml(r.original)}${ap ? ' (apoyo)' : ''}</span>`;
+    strip.title = `${r.replacement} reemplaza a ${r.original}${ap ? ' en el apoyo' : ''}`;
+    cont.appendChild(strip);
+  });
+}
+
 function renderMonthView() {
   document.getElementById('title').textContent = `${MES_NAMES[state.month - 1]} ${state.year}`;
   const cal = document.getElementById('cal');
@@ -3380,9 +3413,10 @@ function renderMonthView() {
     // Marca de reemplazo
     const reps = getReplacementsForDay(state.year, state.month, day);
     if (reps.length > 0) {
+      el.classList.add('has-rep');
       const r = document.createElement('span');
-      r.className = 'replacement-mark';
-      r.textContent = '↪';
+      r.className = 'rep-tag';
+      r.textContent = '⇄ REEMPLAZO';
       r.title = reps.map(x => `${x.replacement} reemplaza a ${x.original}`).join('; ');
       el.appendChild(r);
     }
@@ -3460,6 +3494,10 @@ function renderMonthView() {
         el.appendChild(row);
       });
     }
+
+    // v88: el reemplazo bien a la vista — el que entra en lugar del original
+    // (borde rojo punteado y ⇄) y una franja "⇄ Martinez x Ibañez" abajo.
+    if (reps.length > 0) marcarReemplazos(el, reps, slots, { swap: true });
 
     el.addEventListener('click', () => {
       // Si cambiamos a otro día, cerrar el panel "Gestionar día"
@@ -3590,6 +3628,15 @@ function renderWeekView() {
       });
     }
     card.appendChild(slotsEl);
+    const wkReps = getReplacementsForDay(y, m, d);
+    if (wkReps.length > 0) {
+      card.classList.add('has-rep');
+      const t = document.createElement('span');
+      t.className = 'rep-tag wk';
+      t.textContent = '⇄ REEMPLAZO';
+      head.appendChild(t);
+      marcarReemplazos(slotsEl, wkReps, slots, { swap: false });
+    }
 
     // Click en la tarjeta abre vista día (pero los selects no propagan)
     card.addEventListener('click', () => {
