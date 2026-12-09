@@ -194,7 +194,8 @@ Una URL corta y fija que le podés mandar al equipo por WhatsApp (o pegar en la 
     "public": {
       "$sid": {
         ".read": true,
-        ".write": "auth != null && (!data.exists() || data.child('_owner').val() === auth.uid)"
+        ".write": "auth != null && $sid.length >= 14 && root.child('users').child(auth.uid).child('data').child('turnos:share_id').val() === $sid && (!data.exists() || data.child('_owner').val() === auth.uid)",
+        ".validate": "newData.child('_owner').val() === auth.uid"
       }
     }
   }
@@ -220,7 +221,7 @@ La lista de lo que se publica es una **lista blanca** en `isPublicShareKey()` (a
 ### Tener en cuenta
 
 - **Cualquiera con el link ve el calendario, sin contraseña.** La URL lleva un token al azar de 32 caracteres para que no se pueda adivinar, pero si alguien la reenvía, quien la reciba entra igual. Es el mismo nivel de exposición que tenía el link de Drive.
-- **Para revocar un link**: borrá la clave `turnos:share_id` (⚙️ Ajustes → Exportar/Importar backup, o desde la consola del navegador) y generá uno nuevo. El anterior deja de actualizarse; para que deje de verse, borrá el nodo `public/{shareId}` viejo desde la consola de Firebase.
+- **Para revocar un link**: Compartir → **🔄 Cambiar link** (o desde el Centro de Control: Turnos → 🔗 Compartir link → Cambiar link). El viejo deja de andar al instante.
 
 ## 💾 Backup y restauración
 
@@ -251,6 +252,13 @@ Para repos privados, GitHub Pages cuesta plata. Alternativa gratis: Cloudflare P
 Uso personal. Modificar a gusto.
 
 ## 📜 Changelog
+
+### v89
+- **🔒 Link de solo lectura más seguro**:
+  - Los links nuevos tienen 22 caracteres al azar (antes 14): imposible de adivinar.
+  - **🔄 Cambiar link** (Compartir → "Cambiar link"): borra el calendario publicado en el link viejo, que deja de andar para todos, lo anota como anulado y publica en uno nuevo. Un link anulado nunca se vuelve a publicar.
+  - **Los cumpleaños ya no salen en el link** ni están escritos en el código (el sitio es público): se cargan desde ⚙️ Ajustes y viajan sólo por la sincronización privada.
+  - **Reglas nuevas de Firebase** (ver arriba): sólo el dueño puede publicar, y sólo en el link vigente (el anotado en su cuenta), así un link anulado no se puede resucitar.
 
 ### v88
 - **⇄ Reemplazos bien a la vista**: antes era sólo un circulito con una flecha. Ahora el día lleva la etiqueta roja **"⇄ REEMPLAZO"**, en el mes el que entra aparece en lugar del original con borde rojo punteado y ⇄, y abajo una franja dice quién va por quién (**"⇄ Martinez x Ibañez"**, o "(apoyo)" si el reemplazo es del equipo de apoyo). En la vista Semana se marca igual (el select sigue mostrando al original para poder editarlo). En el celular la etiqueta queda como ⇄ y la franja muestra sólo quién entra.

@@ -2,7 +2,7 @@
 // Turnos de Intervenciones — App principal
 // ============================================================
 
-const APP_VERSION = '88';
+const APP_VERSION = '89';
 
 // Llamada por el código en index.html cuando el SW detecta una versión nueva
 // (a través de updatefound + statechange === 'installed'). Muestra:
@@ -1711,10 +1711,10 @@ function isPublicShareKey(key) {
   if (key.startsWith('turnos:replacements:')) return true;        // reemplazos
   if (key === 'turnos:person_colors') return true;                // colores globales
   if (key.startsWith('turnos:person_colors_month:')) return true; // colores por mes
-  if (key === 'turnos:birthdays') return true;                    // cumpleaños
   return false;
 }
-// Explícitamente NUNCA: gen_password, gen_config, user_role, absences,
+// v89: los cumpleaños ya NO se publican (dato personal que no hace falta para ver turnos).
+// Explícitamente NUNCA: gen_password, gen_config, user_role, absences, birthdays, share_revoked,
 // firebase_config, hist:, gen_* (rotación, historial de equipos), masterPushTs.
 
 function getOrCreateShareId() {
@@ -1723,12 +1723,25 @@ function getOrCreateShareId() {
   // Token al azar: el nodo es de lectura pública, así que la URL no debe ser
   // adivinable. v81: 14 caracteres base62 (~83 bits) en vez de 32 hex (128 bits).
   // Sigue siendo imposible de adivinar por fuerza bruta y acorta el link.
-  const ALFA = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
-  const bytes = new Uint8Array(14);
-  crypto.getRandomValues(bytes);
-  id = Array.from(bytes, b => ALFA[b % ALFA.length]).join('');
+  id = newShareId();
   localStorage.setItem(SHARE_ID_KEY, id);
   return id;
+}
+// v89: 22 caracteres base62 (~131 bits), sin sesgo (se descartan los bytes >= 248).
+function newShareId() {
+  const ALFA = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+  let id = '';
+  while (id.length < 22) {
+    const bytes = new Uint8Array(32);
+    crypto.getRandomValues(bytes);
+    for (const b of bytes) if (b < 248 && id.length < 22) id += ALFA[b % 62];
+  }
+  return id;
+}
+// Links anulados (se guardan en la sincronización privada): nunca se vuelven a publicar.
+const SHARE_REVOKED_KEY = 'turnos:share_revoked';
+function revokedShareIds() {
+  try { const v = JSON.parse(localStorage.getItem(SHARE_REVOKED_KEY) || '[]'); return Array.isArray(v) ? v : []; } catch { return []; }
 }
 
 // ¿Está la config pública embebida en data.js? Si sí, el link puede ser corto.
@@ -1756,8 +1769,13 @@ function buildPublicSnapshot() {
 async function publishPublicSnapshot(opts = {}) {
   if (!_fbUser || !_fbDb) return false;
   if (!localStorage.getItem(SHARE_ID_KEY) && !opts.create) return false; // nunca se compartió
+  const nuevo = !localStorage.getItem(SHARE_ID_KEY);
   const shareId = getOrCreateShareId();
+  if (revokedShareIds().includes(shareId)) return false;   // link anulado: no se resucita
   try {
+    // Las reglas sólo dejan publicar en el link vigente (el de users/<uid>/data):
+    // si el link es nuevo, primero se anota ahí.
+    if (nuevo) await _fbDb.ref(`users/${_fbUser.uid}/data/${SHARE_ID_KEY}`).set(shareId);
     await _fbDb.ref(`public/${shareId}`).set(buildPublicSnapshot());
     return true;
   } catch (e) {
@@ -7469,8 +7487,14 @@ async function openShareLinkModal() {
     ${bloqueAcortar}
     <div class="share-note share-note-warn">
       <b>Ojo:</b> cualquiera que tenga el link ve el calendario, sin contraseña.
-      No se comparte tu configuración, contraseñas ni ausencias — sólo turnos,
-      feriados, colores y cumpleaños.
+      No se comparte tu configuración, contraseñas, ausencias ni cumpleaños — sólo
+      turnos, reemplazos, feriados y colores. Compartilo sólo con gente de confianza.
+    </div>
+    <div class="share-note">
+      <b>¿Se filtró el link?</b> Cambialo: el viejo deja de andar para todos y hay que
+      mandar el nuevo. Si usás el Centro de Control, conviene cambiarlo desde ahí
+      (Turnos → 🔗 Compartir link) así el panel toma el nuevo solo.
+      <br><br><button id="share-revoke" class="modal-btn secondary">🔄 Cambiar link (anula el anterior)</button>
     </div>
     <details class="share-details">
       <summary>¿No funciona? Reglas de Firebase necesarias</summary>
@@ -7491,8 +7515,29 @@ async function openShareLinkModal() {
     showToast(msg);
   };
   document.getElementById('share-copy').onclick = () => copiar(link, '📋 Link copiado');
+  document.getElementById('share-revoke').onclick = async () => {
+    if (!confirm('¿Cambiar el link?\n\nEl link actual deja de andar para todos los que lo tengan y vas a tener que mandar el nuevo.')) return;
+    try { await revokeShareLink(); showToast('🔄 Link cambiado: el anterior ya no anda'); openShareLinkModal(); }
+    catch (e) { console.warn(e); alert('No se pudo cambiar el link: ' + (e && e.message || e) + '\n\nRevisá que estén las reglas nuevas de Firebase (abajo, en "¿No funciona?").'); }
+  };
   const snipBtn = document.getElementById('share-copy-snippet');
   if (snipBtn) snipBtn.onclick = () => copiar(snippet, '📋 Bloque copiado');
+}
+
+// v89: cambiar el link. Borra el calendario publicado en el link viejo (deja de
+// andar para todos), lo anota como anulado y publica en uno nuevo.
+async function revokeShareLink() {
+  if (!_fbUser || !_fbDb) { showToast('Primero conectá la sincronización en la nube'); return null; }
+  const viejo = localStorage.getItem(SHARE_ID_KEY);
+  const nuevo = newShareId();
+  if (viejo) await _fbDb.ref(`public/${viejo}`).set(null);
+  const rev = revokedShareIds(); if (viejo && !rev.includes(viejo)) rev.push(viejo);
+  const revTxt = JSON.stringify(rev.slice(-20));
+  localStorage.setItem(SHARE_REVOKED_KEY, revTxt);
+  localStorage.setItem(SHARE_ID_KEY, nuevo);
+  await _fbDb.ref(`users/${_fbUser.uid}/data`).update({ [SHARE_ID_KEY]: nuevo, [SHARE_REVOKED_KEY]: revTxt });
+  await _fbDb.ref(`public/${nuevo}`).set(buildPublicSnapshot());
+  return nuevo;
 }
 
 const FIREBASE_RULES_SNIPPET = `{
@@ -7506,7 +7551,8 @@ const FIREBASE_RULES_SNIPPET = `{
     "public": {
       "$sid": {
         ".read": true,
-        ".write": "auth != null && (!data.exists() || data.child('_owner').val() === auth.uid)"
+        ".write": "auth != null && $sid.length >= 14 && root.child('users').child(auth.uid).child('data').child('turnos:share_id').val() === $sid && (!data.exists() || data.child('_owner').val() === auth.uid)",
+        ".validate": "newData.child('_owner').val() === auth.uid"
       }
     }
   }
