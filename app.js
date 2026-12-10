@@ -2,7 +2,7 @@
 // Turnos de Intervenciones — App principal
 // ============================================================
 
-const APP_VERSION = '91';
+const APP_VERSION = '92';
 
 // Llamada por el código en index.html cuando el SW detecta una versión nueva
 // (a través de updatefound + statechange === 'installed'). Muestra:
@@ -201,6 +201,7 @@ function loadMonthData(y, m) {
     const stored = lsGet(key);
     if (stored !== null) data = JSON.parse(stored);
   } catch (e) { console.warn('Read storage error', e); }
+  if (!data && isViewerLink() && !isMonthPublished(monthKeyOf(y, m))) data = {};  // v92: borrador
   if (!data) {
     const seedKey = monthKeyOf(y, m);
     data = (typeof SEED_DATA !== 'undefined' && SEED_DATA[seedKey])
@@ -1744,6 +1745,49 @@ function revokedShareIds() {
   try { const v = JSON.parse(localStorage.getItem(SHARE_REVOKED_KEY) || '[]'); return Array.isArray(v) ? v : []; } catch { return []; }
 }
 
+// v92: meses publicados en el link. turnos:share_months = JSON ["2026-12", ...] (privado:
+// se sincroniza con la cuenta pero no va al link). Si no existe, se publican todos (como antes).
+// Un mes que no está en la lista es BORRADOR: se puede probar tranquilo, nadie lo ve en el link.
+const SHARE_MONTHS_KEY = 'turnos:share_months';
+function publishedMonths() {
+  const raw = localStorage.getItem(SHARE_MONTHS_KEY);
+  if (raw === null) return null;   // nunca se configuró: todos publicados
+  try { const v = JSON.parse(raw); return Array.isArray(v) ? v : []; } catch { return []; }
+}
+function isMonthPublished(mk) {
+  if (isViewerLink()) {
+    const p = VIEWER_SNAPSHOT && VIEWER_SNAPSHOT._pub;
+    if (!p) return true;
+    try { return JSON.parse(p).includes(mk); } catch { return true; }
+  }
+  const l = publishedMonths();
+  return l === null || l.includes(mk);
+}
+// Mes al que pertenece una clave del link (null = no es de un mes)
+function monthOfShareKey(key) {
+  const m = key.match(/(\d{4}-\d{2})$/);
+  return m && key !== 'turnos:person_colors' ? m[1] : null;
+}
+// Meses con datos guardados en este dispositivo (para la lista de publicación)
+function storedMonths() {
+  const out = new Set();
+  for (let i = 0; i < localStorage.length; i++) {
+    const k = localStorage.key(i);
+    const m = k && k.match(/^turnos:(\d{4}-\d{2})$/);
+    if (m) out.add(m[1]);
+  }
+  return [...out].sort();
+}
+function setMonthPublished(mk, on) {
+  let l = publishedMonths();
+  if (l === null) l = storedMonths();   // primera vez: lo que ya estaba publicado sigue publicado
+  l = l.filter(x => x !== mk);
+  if (on) l.push(mk);
+  localStorage.setItem(SHARE_MONTHS_KEY, JSON.stringify(l.sort()));
+  scheduleCloudPush();
+  publishPublicSnapshot();
+}
+
 // ¿Está la config pública embebida en data.js? Si sí, el link puede ser corto.
 function hasEmbeddedPublicConfig() {
   const c = typeof PUBLIC_FIREBASE_CONFIG !== 'undefined' ? PUBLIC_FIREBASE_CONFIG : null;
@@ -1754,8 +1798,14 @@ function buildPublicSnapshot() {
   const out = {};
   for (let i = 0; i < localStorage.length; i++) {
     const key = localStorage.key(i);
-    if (key && isPublicShareKey(key)) out[key] = localStorage.getItem(key);
+    if (!key || !isPublicShareKey(key)) continue;
+    const mk = monthOfShareKey(key);
+    if (mk && !isMonthPublished(mk)) continue;   // v92: mes en borrador
+    out[key] = localStorage.getItem(key);
   }
+  // v92: lista de meses publicados, para que el visor diga "todavía no se publicó"
+  const pubs = publishedMonths();
+  if (pubs !== null) out._pub = JSON.stringify(pubs);
   out._updatedAt = Date.now();
   // v81: dueño del nodo. Las reglas sólo dejan escribir a quien lo creó, así
   // nadie más puede pisar el calendario publicado (antes alcanzaba con estar
@@ -3369,7 +3419,49 @@ function marcarReemplazos(cont, reps, slots, opts = {}) {
   });
 }
 
+// v92: lista de meses (con datos, más el actual y el que viene) para tildar los publicados
+function shareMonthsHtml() {
+  const hoy = new Date();
+  const set = new Set(storedMonths());
+  for (let i = 0; i < 2; i++) { const d = new Date(hoy.getFullYear(), hoy.getMonth() + i, 1); set.add(monthKeyOf(d.getFullYear(), d.getMonth() + 1)); }
+  const desde = monthKeyOf(hoy.getFullYear() - 1, hoy.getMonth() + 1);
+  const lista = [...set].filter(mk => mk >= desde).sort().reverse();
+  return lista.map(mk => {
+    const [y, m] = mk.split('-').map(Number);
+    return `<label class="share-month${isMonthPublished(mk) ? ' on' : ''}"><input type="checkbox" data-mk="${mk}"${isMonthPublished(mk) ? ' checked' : ''}> ${MES_NAMES[m - 1]} ${y}</label>`;
+  }).join('');
+}
+
+// v92: barra "publicado / borrador" del mes que se está viendo
+function renderPubBar() {
+  const bar = document.getElementById('pub-bar');
+  if (!bar) return;
+  const mk = monthKeyOf(state.year, state.month);
+  const nombre = `${MES_NAMES[state.month - 1]} ${state.year}`;
+  const pub = isMonthPublished(mk);
+  if (isViewerLink()) {
+    bar.className = 'pub-bar' + (pub ? ' hidden' : ' draft');
+    bar.innerHTML = pub ? '' : `🔒 <b>${escapeHtml(nombre)}</b> todavía no está publicado. Cuando esté listo aparece acá.`;
+    return;
+  }
+  if (isViewer() || !localStorage.getItem(SHARE_ID_KEY)) { bar.className = 'pub-bar hidden'; bar.innerHTML = ''; return; }
+  bar.className = 'pub-bar ' + (pub ? 'on' : 'draft');
+  bar.innerHTML = pub
+    ? `🌐 <span><b>${escapeHtml(nombre)}</b> se ve en el link compartido</span> <button type="button" data-pub="0">Pasar a borrador</button>`
+    : `🔒 <span><b>${escapeHtml(nombre)}</b> es borrador: no se ve en el link compartido</span> <button type="button" data-pub="1">🌐 Publicar este mes</button>`;
+  const b = bar.querySelector('button');
+  b.onclick = () => {
+    const on = b.dataset.pub === '1';
+    if (on && !confirm(`¿Publicar ${nombre}?\n\nLo va a ver todo el que tenga el link compartido.`)) return;
+    if (!on && !confirm(`¿Pasar ${nombre} a borrador?\n\nDeja de verse en el link compartido hasta que lo vuelvas a publicar.`)) return;
+    setMonthPublished(mk, on);
+    renderPubBar();
+    showToast(on ? `🌐 ${nombre} publicado` : `🔒 ${nombre} pasó a borrador`);
+  };
+}
+
 function renderMonthView() {
+  renderPubBar();
   document.getElementById('title').textContent = `${MES_NAMES[state.month - 1]} ${state.year}`;
   const cal = document.getElementById('cal');
   cal.innerHTML = '';
@@ -3551,6 +3643,7 @@ function getWeekDates(y, m, d) {
 }
 
 function renderWeekView() {
+  renderPubBar();
   const dates = getWeekDates(state.year, state.month, state.day);
   const first = dates[0], last = dates[6];
   const sameMonth = first.getMonth() === last.getMonth();
@@ -3676,6 +3769,7 @@ function renderWeekView() {
 
 // ---------- Render: VIEW DAY ----------
 function renderDayView() {
+  renderPubBar();
   const y = state.year, m = state.month, d = state.day;
   const date = new Date(y, m - 1, d);
   const dayName = DAY_NAMES[date.getDay()];
@@ -7485,6 +7579,11 @@ async function openShareLinkModal() {
       guardás cambios, así que <b>el link no cambia nunca</b> — mandalo una vez.
     </div>
     ${bloqueAcortar}
+    <div class="share-note">
+      <b>📅 Meses que se ven en el link</b> — los que no están tildados son <b>borrador</b>:
+      podés probar configuraciones tranquilo, nadie los ve hasta que los publiques.
+      <div id="share-months" class="share-months">${shareMonthsHtml()}</div>
+    </div>
     <div class="share-note share-note-warn">
       <b>Ojo:</b> cualquiera que tenga el link ve el calendario, sin contraseña.
       No se comparte tu configuración, contraseñas, ausencias ni cumpleaños — sólo
@@ -7515,6 +7614,13 @@ async function openShareLinkModal() {
     showToast(msg);
   };
   document.getElementById('share-copy').onclick = () => copiar(link, '📋 Link copiado');
+  document.getElementById('share-months').onchange = (ev) => {
+    const cb = ev.target.closest('input[data-mk]'); if (!cb) return;
+    setMonthPublished(cb.dataset.mk, cb.checked);
+    cb.parentElement.classList.toggle('on', cb.checked);
+    renderPubBar();
+    showToast(cb.checked ? '🌐 Mes publicado' : '🔒 Mes en borrador');
+  };
   document.getElementById('share-revoke').onclick = async () => {
     if (!confirm('¿Cambiar el link?\n\nEl link actual deja de andar para todos los que lo tengan y vas a tener que mandar el nuevo.')) return;
     try {

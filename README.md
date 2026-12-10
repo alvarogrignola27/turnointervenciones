@@ -253,6 +253,9 @@ Uso personal. Modificar a gusto.
 
 ## 📜 Changelog
 
+### v92
+- **🔒 Meses en borrador**: cada mes se puede marcar como *borrador* o *publicado* (barra arriba del calendario, o la lista "Meses que se ven en el link" en Compartir). Los borradores no van al link compartido: podés probar configuraciones tranquilo y publicar cuando esté listo. Quien abre el link ve "todavía no está publicado". Se guarda en `turnos:share_months` (privado, se sincroniza con la cuenta). Si nunca se tocó, se publica todo como antes; la primera vez que marcás uno, los meses que ya tenían datos siguen publicados.
+
 ### v91
 - **✂️ Link de solo lectura corto**: la config pública de Firebase ahora está en `data.js`, así que el link pasa a ser `…vercel.app/#v=<id>` (unos 65 caracteres) en vez del largo `#ver=…`. Los links largos ya repartidos siguen andando.
 
