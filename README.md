@@ -253,6 +253,9 @@ Uso personal. Modificar a gusto.
 
 ## 📜 Changelog
 
+### v94
+- **📍 El día de hoy bien marcado**: fondo celeste, borde azul grueso, etiqueta "HOY" y los nombres de quienes están de turno resaltados (vista Mes, Semana y Día, también en el link compartido).
+
 ### v93
 - **👀 Panel del día en el link compartido**: al tocar un día, quien abre el link ve el cuadro con el equipo de intervención, el de apoyo (y cuándo entra) y los reemplazos del día, en sólo lectura (sin botones ni desplegables).
 

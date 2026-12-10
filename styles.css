@@ -2251,3 +2251,22 @@ body.viewer-link #update-banner {
 .share-months { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
 .share-month { display:inline-flex; align-items:center; gap:5px; padding:5px 9px; border-radius:8px; border:1.5px dashed #f59e0b; background:#fffbeb; color:#92400e; font-size:13px; cursor:pointer; }
 .share-month.on { border:1px solid #bbf7d0; background:#f0fdf4; color:#166534; }
+
+/* v94: el día de HOY bien marcado, para ver de un vistazo quién está de turno */
+.day.today { background: #d9e6ff !important; border: 2.5px solid #1f3a68; }
+.day.today .day-num::after {
+  content: 'HOY'; margin-left: 4px; font-size: 8px; font-weight: 800; letter-spacing: .06em;
+  padding: 1px 4px; border-radius: 4px; background: #1f3a68; color: #fff; vertical-align: 1px;
+}
+.day.today .pill { box-shadow: 0 0 0 1.5px #fff, 0 2px 5px rgba(31,58,104,.35); font-weight: 800; }
+.day.today.selected { border-color: #ff9500; }
+.wk-day.today { background: #d9e6ff !important; border: 2.5px solid #1f3a68; }
+.wk-day.today .wk-day-name::after {
+  content: ' · HOY'; font-weight: 800; color: #1f3a68;
+}
+.dv-card.today { background: #d9e6ff; border: 2.5px solid #1f3a68; }
+@media (min-width: 1024px) {
+  .day.today { border: 0; box-shadow: inset 0 0 0 3px #1f3a68; }
+  .day.today .day-num::after { font-size: 10px; padding: 2px 6px; }
+  .day.today.selected { box-shadow: inset 0 0 0 3px #1f3a68, inset 0 0 0 5px #ff9500; }
+}
