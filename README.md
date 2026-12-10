@@ -253,6 +253,9 @@ Uso personal. Modificar a gusto.
 
 ## 📜 Changelog
 
+### v93
+- **👀 Panel del día en el link compartido**: al tocar un día, quien abre el link ve el cuadro con el equipo de intervención, el de apoyo (y cuándo entra) y los reemplazos del día, en sólo lectura (sin botones ni desplegables).
+
 ### v92
 - **🔒 Meses en borrador**: cada mes se puede marcar como *borrador* o *publicado* (barra arriba del calendario, o la lista "Meses que se ven en el link" en Compartir). Los borradores no van al link compartido: podés probar configuraciones tranquilo y publicar cuando esté listo. Quien abre el link ve "todavía no está publicado". Se guarda en `turnos:share_months` (privado, se sincroniza con la cuenta). Si nunca se tocó, se publica todo como antes; la primera vez que marcás uno, los meses que ya tenían datos siguen publicados.
 

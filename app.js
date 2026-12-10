@@ -2,7 +2,7 @@
 // Turnos de Intervenciones — App principal
 // ============================================================
 
-const APP_VERSION = '92';
+const APP_VERSION = '93';
 
 // Llamada por el código en index.html cuando el SW detecta una versión nueva
 // (a través de updatefound + statechange === 'installed'). Muestra:
@@ -4149,7 +4149,8 @@ function buildDayInfoBlock(y, m, d, opts = {}) {
     repsItems.forEach(({ rep, idx }) => {
       const item = document.createElement('div');
       item.className = 'di-rep-item';
-      item.innerHTML = `<b>${rep.replacement}</b> <span class="rep-arrow">↪</span> <small>reemplaza a ${rep.original}</small>`;
+      item.innerHTML = `<b>${escapeHtml(rep.replacement)}</b> <span class="rep-arrow">↪</span> <small>reemplaza a ${escapeHtml(rep.original)}</small>`;
+      if (!editableUI) { sec.appendChild(item); return; }   // v93: en sólo lectura (link) sin ✕
       const del = document.createElement('button');
       del.className = 'di-rep-delete';
       del.textContent = '×';

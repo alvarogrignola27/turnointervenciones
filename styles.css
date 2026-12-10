@@ -2158,7 +2158,8 @@ body.viewer-link #install-btn,
 body.viewer-link #update-banner {
   display: none !important;
 }
-body.viewer-link .detail { display: none !important; }
+/* v93: el panel del día SÍ se ve en el link (equipo de intervención y de apoyo),
+   en sólo lectura: buildDayInfoBlock no arma selects ni botones si isViewer(). */
 .viewer-error {
   grid-column: 1 / -1;
   display: flex;
