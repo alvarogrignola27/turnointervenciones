@@ -46,10 +46,10 @@ const AUTO_CONNECT_FIREBASE = {
 //
 // Si quedan vacíos, el link sigue funcionando igual, sólo que largo.
 const PUBLIC_FIREBASE_CONFIG = {
-  apiKey: '',
-  authDomain: '',
-  databaseURL: '',
-  projectId: '',
+  apiKey: 'AIzaSyAwxoFkT0ZrBbtPTJhcOnEHs8X_T5W9UwY',
+  authDomain: 'turnos-intervenciones.firebaseapp.com',
+  databaseURL: 'https://turnos-intervenciones-default-rtdb.firebaseio.com',
+  projectId: 'turnos-intervenciones',
 };
 
 // ════════════════════════════════════════════════════════════
