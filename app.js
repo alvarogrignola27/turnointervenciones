@@ -2,7 +2,7 @@
 // Turnos de Intervenciones — App principal
 // ============================================================
 
-const APP_VERSION = '89';
+const APP_VERSION = '90';
 
 // Llamada por el código en index.html cuando el SW detecta una versión nueva
 // (a través de updatefound + statechange === 'installed'). Muestra:
@@ -7517,8 +7517,17 @@ async function openShareLinkModal() {
   document.getElementById('share-copy').onclick = () => copiar(link, '📋 Link copiado');
   document.getElementById('share-revoke').onclick = async () => {
     if (!confirm('¿Cambiar el link?\n\nEl link actual deja de andar para todos los que lo tengan y vas a tener que mandar el nuevo.')) return;
-    try { await revokeShareLink(); showToast('🔄 Link cambiado: el anterior ya no anda'); openShareLinkModal(); }
-    catch (e) { console.warn(e); alert('No se pudo cambiar el link: ' + (e && e.message || e) + '\n\nRevisá que estén las reglas nuevas de Firebase (abajo, en "¿No funciona?").'); }
+    try {
+      const r = await revokeShareLink();
+      if (!r) return;
+      openShareLinkModal();
+      if (r.noBorrados.length) alert('⚠️ El link nuevo ya anda, pero el viejo no se pudo borrar y sigue mostrando el calendario de antes (no se actualiza más).\n\nBorralo a mano: Firebase Console → proyecto turnos-intervenciones → Realtime Database → public → ' + r.noBorrados.join(', ') + ' → tacho.');
+      else showToast('🔄 Link cambiado: el anterior ya no anda');
+    } catch (e) {
+      console.warn(e);
+      const permiso = /PERMISSION_DENIED|permission/i.test((e && (e.code || e.message)) || '');
+      alert('No se pudo cambiar el link' + (e && e.paso ? ' (falló al ' + e.paso + ')' : '') + ': ' + (permiso ? 'la base rechazó el cambio (permisos).' : (e && e.message || e)) + '\n\nRevisá que estén las reglas nuevas de Firebase (abajo, en "¿No funciona?"), publicadas en el proyecto turnos-intervenciones.');
+    }
   };
   const snipBtn = document.getElementById('share-copy-snippet');
   if (snipBtn) snipBtn.onclick = () => copiar(snippet, '📋 Bloque copiado');
@@ -7526,18 +7535,35 @@ async function openShareLinkModal() {
 
 // v89: cambiar el link. Borra el calendario publicado en el link viejo (deja de
 // andar para todos), lo anota como anulado y publica en uno nuevo.
+// v90: las reglas sólo dejan borrar public/<id> si la cuenta tiene anotado ESE id
+// en la nube, así que antes de borrar cada link viejo se lo anota. Si uno igual no
+// se puede borrar (lo publicó otra cuenta), se sigue con el nuevo y se avisa.
+// Cada paso que falla dice cuál fue (e.paso).
 async function revokeShareLink() {
   if (!_fbUser || !_fbDb) { showToast('Primero conectá la sincronización en la nube'); return null; }
-  const viejo = localStorage.getItem(SHARE_ID_KEY);
+  const paso = async (nombre, fn) => { try { return await fn(); } catch (e) { e.paso = nombre; throw e; } };
+  const base = `users/${_fbUser.uid}/data`;
+  const remoto = (await paso('leer la cuenta', () => _fbDb.ref(base).once('value'))).val() || {};
+  const deCuenta = remoto[SHARE_ID_KEY] || null;
+  const viejos = [...new Set([deCuenta, localStorage.getItem(SHARE_ID_KEY)].filter(x => x && /^[A-Za-z0-9]+$/.test(x)))];
   const nuevo = newShareId();
-  if (viejo) await _fbDb.ref(`public/${viejo}`).set(null);
-  const rev = revokedShareIds(); if (viejo && !rev.includes(viejo)) rev.push(viejo);
+  const noBorrados = [];
+  let anotado = deCuenta;
+  for (const v of viejos) {
+    try {
+      if (anotado !== v) { await _fbDb.ref(`${base}/${SHARE_ID_KEY}`).set(v); anotado = v; }
+      await _fbDb.ref(`public/${v}`).set(null);
+    } catch (e) { console.warn('[share] no se pudo borrar el link viejo', v, e); noBorrados.push(v); }
+  }
+  let rev = revokedShareIds();
+  try { for (const x of JSON.parse(remoto[SHARE_REVOKED_KEY] || '[]')) if (!rev.includes(x)) rev.push(x); } catch {}
+  for (const v of viejos) if (!rev.includes(v)) rev.push(v);
   const revTxt = JSON.stringify(rev.slice(-20));
+  await paso('anotar el link nuevo en la cuenta', () => _fbDb.ref(base).update({ [SHARE_ID_KEY]: nuevo, [SHARE_REVOKED_KEY]: revTxt }));
   localStorage.setItem(SHARE_REVOKED_KEY, revTxt);
   localStorage.setItem(SHARE_ID_KEY, nuevo);
-  await _fbDb.ref(`users/${_fbUser.uid}/data`).update({ [SHARE_ID_KEY]: nuevo, [SHARE_REVOKED_KEY]: revTxt });
-  await _fbDb.ref(`public/${nuevo}`).set(buildPublicSnapshot());
-  return nuevo;
+  await paso('publicar el calendario en el link nuevo', () => _fbDb.ref(`public/${nuevo}`).set(buildPublicSnapshot()));
+  return { nuevo, noBorrados };
 }
 
 const FIREBASE_RULES_SNIPPET = `{

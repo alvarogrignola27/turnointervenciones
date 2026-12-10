@@ -253,6 +253,9 @@ Uso personal. Modificar a gusto.
 
 ## 📜 Changelog
 
+### v90
+- **🔗 Cambiar link arreglado**: con las reglas nuevas, la base rechazaba el cambio si la cuenta en la nube no tenía anotado el link viejo. Ahora lo anota antes de borrarlo. Si algún paso falla, el aviso dice cuál; y si el link viejo no se puede borrar (lo publicó otra cuenta), igual pasa al nuevo y explica cómo borrar el viejo a mano en Firebase.
+
 ### v89
 - **🔒 Link de solo lectura más seguro**:
   - Los links nuevos tienen 22 caracteres al azar (antes 14): imposible de adivinar.
