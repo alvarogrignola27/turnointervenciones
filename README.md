@@ -253,6 +253,10 @@ Uso personal. Modificar a gusto.
 
 ## 📜 Changelog
 
+### v95
+- **⚙️ El generador, en un archivo propio (`generador.js`)**: toda la lógica de generar un mes y del informe de reglas pasó a `generador.js` (`TurnosGen`), sin pantalla y sin guardar nada. La app lo usa igual que antes y el **Centro de Control** carga ese MISMO archivo desde `turnointervenciones.vercel.app/generador.js`, así que cualquier cambio al generador sale en las dos apps a la vez. Verificado: con los mismos datos genera exactamente lo mismo que la versión anterior (26 meses seguidos, con y sin ausencias, cumpleaños, feriados, feria y "otra distribución", y el mismo informe de reglas).
+- ⚠️ Para tocar la lógica del generador, editá `generador.js` (y subí `GEN_VERSION`); `app.js` sólo pregunta, guarda y muestra.
+
 ### v94
 - **📍 El día de hoy bien marcado**: fondo celeste, borde azul grueso, etiqueta "HOY" y los nombres de quienes están de turno resaltados (vista Mes, Semana y Día, también en el link compartido).
 

@@ -2,7 +2,7 @@
 // Turnos de Intervenciones — App principal
 // ============================================================
 
-const APP_VERSION = '94';
+const APP_VERSION = '95';
 
 // Llamada por el código en index.html cuando el SW detecta una versión nueva
 // (a través de updatefound + statechange === 'installed'). Muestra:
@@ -2253,21 +2253,7 @@ function countDaysByTeamInCurrentMonth() {
 // Estrategia: cuenta cuántos miembros del equipo aparecen en el slot
 // (a, b o c). El equipo con MÁS coincidencias gana. Empates → primer equipo
 // en orden de definición. Si ningún equipo tiene match → -1.
-function teamIdxForSlotFlexible(slot, teams) {
-  if (!slot || (!slot[0] && !slot[1])) return -1;
-  let bestIdx = -1, bestScore = 0;
-  teams.forEach((t, i) => {
-    const members = [t.a, t.b, t.c].filter(Boolean);
-    let score = 0;
-    if (slot[0] && members.includes(slot[0])) score++;
-    if (slot[1] && members.includes(slot[1])) score++;
-    if (score > bestScore) {
-      bestScore = score;
-      bestIdx = i;
-    }
-  });
-  return bestIdx;
-}
+function teamIdxForSlotFlexible(slot, teams) { return TurnosGen.teamIdxForSlotFlexible(slot, teams); }
 
 // v85: crédito de un turno para cada equipo. Cada persona de la pareja principal
 // aporta medio día al equipo al que pertenece hoy. Así una pareja "mezclada"
@@ -3261,19 +3247,7 @@ function populateNamesDropdown(sel, selectedName, includeOtros) {
 }
 
 // Encuentra el slot del día que contiene un G.MAT (ALVARO o MARTIN solos).
-function findGmatSlot(slots) {
-  if (!slots) return null;
-  for (let i = 0; i < slots.length; i++) {
-    const s = slots[i];
-    if (!s) continue;
-    const lone = (s[0] && !s[1]) ? { side: 0, name: s[0] }
-              : (!s[0] && s[1]) ? { side: 1, name: s[1] } : null;
-    if (lone && GESTION_MATERIALES.includes(lone.name)) {
-      return { slotIdx: i, sideIdx: lone.side, name: lone.name };
-    }
-  }
-  return null;
-}
+function findGmatSlot(slots) { return TurnosGen.findGmatSlot(slots); }
 
 // Devuelve los miembros del equipo presente en `slots`, incluyendo el 3ro si existe.
 // Retorna: { a, b, c | null, mainSlotIdx, thirdSlotIdx | null }
@@ -6010,11 +5984,7 @@ function saveRecentWeekends(arr) {
 // ---------- Historial cross-month de equipos (para balanceo) ----------
 // Cada equipo identificado por su "key" (nombres ordenados alfabéticamente).
 // Si la composición del equipo cambia, queda como una entrada nueva.
-function teamKey(team) {
-  const parts = [team.a, team.b];
-  if (team.c) parts.push(team.c);
-  return parts.filter(Boolean).sort().join('|');
-}
+function teamKey(team) { return TurnosGen.teamKey(team); }
 
 // Reconstruye el historial (recentWeekends, weekendIdx, teamHistory) escaneando los
 // meses persistidos en localStorage ANTERIORES al mes que se está generando.
@@ -6024,136 +5994,7 @@ function teamKey(team) {
 // POSTERIORES ya cargados, esos findes futuros contaban como "los más recientes" y
 // cambiaban la rotación de findes, la alternancia de G.MAT y los cupos altos.
 // Para el histórico completo (estadísticas) se llama con un mes muy lejano.
-function rebuildHistoryFromMonths(beforeY, beforeM) {
-  const cfg = loadGenConfig();
-  const teams = cfg.teams || [];
-  const teamKeys = teams.map(t => teamKey(t));
-  // Encontrar índice del equipo por sus dos miembros (a, b)
-  const findTeamIdxByNames = (a, b) => {
-    if (!a || !b) return -1;
-    return teams.findIndex(t =>
-      (t.a === a && t.b === b) || (t.a === b && t.b === a)
-    );
-  };
-
-  // Colectar todos los meses guardados (formato turnos:YYYY-MM)
-  const monthKeys = [];
-  for (let i = 0; i < localStorage.length; i++) {
-    const key = localStorage.key(i);
-    const match = key && key.match(/^turnos:(\d{4})-(\d{2})$/);
-    if (match) {
-      const yy = parseInt(match[1], 10);
-      const mm = parseInt(match[2], 10);
-      // Sólo meses anteriores al que se está generando (v82).
-      // v68: enero/julio (feria) AHORA SÍ se procesan pero solo para extraer
-      // los equipos que hicieron findes — su totalDays y lastHighMonth se omiten.
-      // Antes los excluíamos por completo, lo que dejaba al algoritmo "ciego"
-      // a los findes de feria y los mismos equipos volvían a salir primeros en
-      // el mes post-feria (ej: agosto pone a Milisenda y Campi en los primeros
-      // findes aunque acaban de hacer findes en julio de feria).
-      if (yy * 12 + mm >= beforeY * 12 + beforeM) continue;
-      monthKeys.push({ y: yy, m: mm, key });
-    }
-  }
-  // Ordenar cronológicamente (los más antiguos primero)
-  monthKeys.sort((a, b) => (a.y * 12 + a.m) - (b.y * 12 + b.m));
-
-  const recentWeekends = [];
-  let weekendIdx = 0;
-  const teamHistory = {};
-  // lastGmat: el último (más reciente) Alvaro/Martín que hizo G.MAT en un finde no-feria.
-  // Sirve para alternarlo: el próximo finde, el OTRO hará G.MAT.
-  let lastGmat = null;
-
-  monthKeys.forEach(({ y, m, key }) => {
-    let data;
-    try { data = JSON.parse(localStorage.getItem(key) || '{}'); }
-    catch { return; }
-    const dim = new Date(y, m, 0).getDate();
-    const isFeriaMonth = (m === 1 || m === 7);
-    // v66: contar días POR EQUIPO en este mes específico, para detectar
-    // si alguno hizo >= 5 días (cupo alto) y registrar el lastHighMonth.
-    // v68: en feria NO contamos totalDays (los slots tienen personas sueltas
-    // y no representa el trabajo del equipo de la misma forma).
-    const monthCountByTeam = {};
-    for (let d = 1; d <= dim; d++) {
-      const dt = new Date(y, m - 1, d);
-      const isSat = dt.getDay() === 6;
-
-      // === Para FINDES (sábados): siempre detectamos el equipo, incluso en feria ===
-      // v68: usamos el helper flexible para detectar el equipo aunque no haya par
-      // exacto (caso típico de feria con personas sueltas o reemplazos).
-      // v87: los findes de feria (enero/julio) NO entran en la rotación. La regla es
-      // "1 equipo por finde hasta completar todos" y la feria queda fuera: febrero
-      // sigue la rotación donde la dejó diciembre (y agosto, donde la dejó junio).
-      // Un domingo 1 después de la feria también es un finde propio (no continúa
-      // ningún sábado), así que cuenta en la rotación igual que un sábado.
-      const isSunAfterFeria = d === 1 && dt.getDay() === 0 && (m === 2 || m === 8);
-      if ((isSat || isSunAfterFeria) && !isFeriaMonth) {
-        const slot = data[String(d)] && data[String(d)][0];
-        const teamIdx = slot ? teamIdxForSlotFlexible(slot, teams) : -1;
-        if (teamIdx >= 0) {
-          recentWeekends.push(teamIdx);
-          weekendIdx++;
-        }
-      }
-
-      // === Para counts de días y lastHighMonth: solo meses NO-feria ===
-      if (isFeriaMonth) continue;
-      const slot = data[String(d)] && data[String(d)][0];
-      // v83: feriados trabajados por equipo (para repartirlos parejo).
-      if (slot && isHoliday(y, m, d)) {
-        const fIdx = teamIdxForSlotFlexible(slot, teams);
-        if (fIdx >= 0) {
-          const fk = teamKeys[fIdx];
-          if (!teamHistory[fk]) teamHistory[fk] = { totalDays: 0, lastHighMonth: 0 };
-          teamHistory[fk].feriados = (teamHistory[fk].feriados || 0) + 1;
-        }
-      }
-      if (!slot || !slot[0] || !slot[1]) continue;
-      const teamIdx = findTeamIdxByNames(slot[0], slot[1]);
-      if (teamIdx < 0) continue;
-      const k = teamKeys[teamIdx];
-      if (!teamHistory[k]) teamHistory[k] = { totalDays: 0, lastHighMonth: 0 };
-      teamHistory[k].totalDays++;
-      monthCountByTeam[k] = (monthCountByTeam[k] || 0) + 1;
-    }
-    // v66: tras contar todo el mes (si es regular), ver qué equipos hicieron 5+ días.
-    if (!isFeriaMonth) {
-      const monthIdx = y * 12 + m;
-      // v83: "cupo alto" = más días que el reparto parejo del mes (con 7 equipos
-      // y 30-31 días, 5 o más). Antes era >= 5 fijo.
-      const evenShare = Math.floor(dim / Math.max(1, teams.length));
-      Object.keys(monthCountByTeam).forEach(k => {
-        if (monthCountByTeam[k] > evenShare) {
-          if (!teamHistory[k]) teamHistory[k] = { totalDays: 0, lastHighMonth: 0 };
-          teamHistory[k].lastHighMonth = monthIdx;
-        }
-      });
-    }
-    // Escaneo paralelo: encontrar el último ALVARO/MARTIN que hizo G.MAT en sábado.
-    // (Como monthKeys está ordenado, el último que se encuentre es el más reciente.)
-    // v68: solo en meses NO-feria (en feria los G.MAT trabajan distinto y no aplica).
-    if (!isFeriaMonth) {
-      for (let d = 1; d <= dim; d++) {
-        const dt = new Date(y, m - 1, d);
-        // v87: también el domingo 1 después de la feria (es un finde propio)
-        const sunAfterFeria = d === 1 && dt.getDay() === 0 && (m === 2 || m === 8);
-        if (dt.getDay() !== 6 && !sunAfterFeria) continue;
-        const daySlots = data[String(d)] || [];
-        for (const s of daySlots) {
-          if (!s) continue;
-          const name = s[0] || s[1];
-          if (name === 'ALVARO' || name === 'MARTIN') {
-            lastGmat = name;
-          }
-        }
-      }
-    }
-  });
-
-  return { recentWeekends, weekendIdx, teamHistory, lastGmat };
-}
+function rebuildHistoryFromMonths(beforeY, beforeM) { return genMotor().rebuildHistoryFromMonths(beforeY, beforeM); }
 
 // ---------- Rotación automática de cupos altos entre meses ----------
 // v83: activado por defecto. Sólo queda apagado si alguien lo apagó a mano ('0').
@@ -6177,98 +6018,21 @@ function saveAutoRotate(on) {
 // - Tiebreakers: en empate de lastHighMonth, los menos usados totales primero;
 //   en empate de eso, índice ascendente (estable, determinista).
 // v83: `template` opcional. Si no se pasa, se usan los cupos de la configuración.
-function computeRotatedMaxes(teams, teamHistory, teamKeys, template) {
-  // Template ordenado descendente (e.g., [5, 5, 5, 4, 4, 4, 4])
-  template = [...(template || teams.map(t => t.maxDays || 0))].sort((a, b) => b - a);
-
-  // Para cada equipo: (lastHighMonth, totalDays, idx)
-  const sortKey = teams.map((_, i) => {
-    const h = teamHistory[teamKeys[i]];
-    return {
-      i,
-      lastHigh: h?.lastHighMonth || 0,
-      total: h?.totalDays || 0,
-    };
-  });
-
-  // Orden: lastHigh ASC (los que hace más tiempo no hacen 5, primero) →
-  // total ASC (en empate, el menos usado primero) → idx ASC (estable)
-  sortKey.sort((a, b) =>
-    a.lastHigh - b.lastHigh ||
-    a.total - b.total ||
-    a.i - b.i
-  );
-
-  const result = new Array(teams.length);
-  sortKey.forEach((entry, position) => {
-    result[entry.i] = template[position];
-  });
-  return result;
-}
+function computeRotatedMaxes(teams, teamHistory, teamKeys, template) { return TurnosGen.computeRotatedMaxes(teams, teamHistory, teamKeys, template); }
 
 // v83: cupos automáticos. Reparte los días a cubrir del mes (todos menos la feria
 // judicial) en partes iguales; los que sobran son el "cupo alto" (+1 día) y rotan
 // con computeRotatedMaxes: quien tuvo cupo alto vuelve a tenerlo recién cuando
 // les tocó a los demás. Así nunca le tocan 5 días siempre a los mismos equipos.
-function autoCapsTemplate(n, y, m) {
-  const dim = new Date(y, m, 0).getDate();
-  let work = 0;
-  for (let d = 1; d <= dim; d++) if (!isSkipDay(y, m, d)) work++;
-  const base = Math.floor(work / n), extra = work % n;
-  return Array.from({ length: n }, (_, i) => base + (i < extra ? 1 : 0));
-}
+function autoCapsTemplate(n, y, m) { return genMotor().autoCapsTemplate(n, y, m); }
 // Cupo de cada equipo para el mes y/m: automático (default) o el de la configuración.
-function capsForMonth(teams, y, m, teamHistory) {
-  if (!loadAutoRotate()) return teams.map(t => t.maxDays || 0);
-  const hist = teamHistory || rebuildHistoryFromMonths(y, m).teamHistory;
-  return computeRotatedMaxes(teams, hist, teams.map(teamKey), autoCapsTemplate(teams.length, y, m));
-}
+function capsForMonth(teams, y, m, teamHistory) { return genMotor().capsForMonth(teams, y, m, teamHistory); }
 
 // ---------- Feriados nacionales de Argentina ----------
 // Algoritmo de Pascua (Gregoriano anónimo)
-function easterDate(year) {
-  const a = year % 19;
-  const b = Math.floor(year / 100);
-  const c = year % 100;
-  const d = Math.floor(b / 4);
-  const e = b % 4;
-  const f = Math.floor((b + 8) / 25);
-  const g = Math.floor((b - f + 1) / 3);
-  const h = (19 * a + b - d - g + 15) % 30;
-  const i = Math.floor(c / 4);
-  const k = c % 4;
-  const l = (32 + 2 * e + 2 * i - h - k) % 7;
-  const mm = Math.floor((a + 11 * h + 22 * l) / 451);
-  const month = Math.floor((h + l - 7 * mm + 114) / 31);
-  const day = ((h + l - 7 * mm + 114) % 31) + 1;
-  return new Date(year, month - 1, day);
-}
+function easterDate(year) { return TurnosGen.easterDate(year); }
 
-function getArgentinaHolidays(year) {
-  const easter = easterDate(year);
-  const goodFri = new Date(easter); goodFri.setDate(easter.getDate() - 2);
-  const carnLun = new Date(easter); carnLun.setDate(easter.getDate() - 48);
-  const carnMar = new Date(easter); carnMar.setDate(easter.getDate() - 47);
-
-  return [
-    { month: 1,  day: 1,  name: 'Año Nuevo' },
-    { month: carnLun.getMonth() + 1, day: carnLun.getDate(), name: 'Carnaval' },
-    { month: carnMar.getMonth() + 1, day: carnMar.getDate(), name: 'Carnaval' },
-    { month: 3,  day: 24, name: 'Día de la Memoria' },
-    { month: 4,  day: 2,  name: 'Veteranos de Malvinas' },
-    { month: goodFri.getMonth() + 1, day: goodFri.getDate(), name: 'Viernes Santo' },
-    { month: 5,  day: 1,  name: 'Día del Trabajador' },
-    { month: 5,  day: 25, name: 'Revolución de Mayo' },
-    { month: 6,  day: 17, name: 'Güemes' },
-    { month: 6,  day: 20, name: 'Belgrano' },
-    { month: 7,  day: 9,  name: 'Día de la Independencia' },
-    { month: 8,  day: 17, name: 'San Martín' },
-    { month: 10, day: 12, name: 'Diversidad Cultural' },
-    { month: 11, day: 20, name: 'Soberanía Nacional' },
-    { month: 12, day: 8,  name: 'Inmaculada Concepción' },
-    { month: 12, day: 25, name: 'Navidad' }
-  ];
-}
+function getArgentinaHolidays(year) { return TurnosGen.getArgentinaHolidays(year); }
 
 // Precarga los feriados nacionales para el año actual (todos los meses).
 // Solo agrega los que no estuvieran marcados ya, no pisa los manuales.
@@ -6320,35 +6084,39 @@ function preloadArgentinaHolidays() {
 // - Los slots de SEMANA se asignan al equipo menos usado del mes (balanceado)
 //   sin repetir un equipo dentro de la misma semana.
 // - Se respetan los topes (maxDays por equipo) y los feriados ya marcados.
+// v95: el MOTOR del generador vive en generador.js (TurnosGen), que también usa
+// el Centro de Control. Acá queda sólo la parte de pantalla: preguntar, guardar y
+// mostrar el informe. Cualquier cambio de lógica va en generador.js.
+let _genMotor = null;
+function genMotor() {
+  if (!_genMotor) {
+    _genMotor = TurnosGen.motor({
+      get: (k) => lsGet(k),
+      keys: () => VIEWER_SNAPSHOT ? Object.keys(VIEWER_SNAPSHOT)
+        : Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)),
+      // El mes en pantalla se lee de state.data (puede tener cambios sin guardar).
+      monthData: (y, m) => (y === state.year && m === state.month && state.data) ? state.data : loadMonthData(y, m),
+      defaults: { teams: DEFAULT_TEAMS, birthdays: DEFAULT_BIRTHDAYS },
+    });
+  }
+  return _genMotor;
+}
+
 function generateMonth(opts = {}) {
-  const cfg = loadGenConfig();
-  const teams = cfg.teams || [];
-  if (teams.length < 4) {
-    showToast('Definí al menos 4 equipos en la configuración');
-    openGenSettings();
-    return;
-  }
-
-  // shuffleOffset: si > 0, corre el equipo de partida para el primer finde y
-  // así produce una distribución distinta cuando el usuario regenera. Default 0
-  // (determinístico). Se usa al apretar "🔀 Probar otra distribución".
-  const shuffleOffset = opts.shuffleOffset || 0;
-
   const y = state.year, m = state.month;
-
-  // === CHECK 0: feria judicial (enero y julio) — no se genera con la lógica habitual ===
-  // En estos meses los equipos rotan de forma distinta, así que la generación automática
-  // queda inhabilitada. El usuario los carga manualmente o marca los días con feria judicial.
-  if (m === 1 || m === 7) {
-    alert(`${MES_NAMES[m-1]} es mes de feria judicial. La generación automática no se aplica porque los equipos rotan de forma diferente.\n\nPodés cargar los turnos manualmente o marcar los días con feria judicial desde el panel del día.`);
+  const motor = genMotor();
+  const pre = motor.prechequeo(y, m);
+  if (!pre.ok) {
+    if (pre.error === 'pocosEquipos') { showToast('Definí al menos 4 equipos en la configuración'); openGenSettings(); }
+    else alert(pre.texto);
     return;
   }
+  const shuffleOffset = opts.shuffleOffset || 0;
+  const teams = pre.teams;
 
-  // v65: pregunta de salvaguarda — confirmar que se balancearon los cupos antes
-  // de generar. Se saltea en regeneraciones (shuffleOffset > 0) y cuando el caller
-  // explícitamente pasa skipBalanceConfirm: true (por ejemplo flujos internos).
+  // v65: con cupos manuales, confirmar que se balancearon antes de generar.
   // v83: con cupos automáticos no hace falta preguntar: se balancean solos.
-  if (!shuffleOffset && !opts.skipBalanceConfirm && !loadAutoRotate()) {
+  if (!shuffleOffset && !opts.skipBalanceConfirm && !pre.autoRotate) {
     const monthName = MES_NAMES[m - 1];
     const daysInMonth = new Date(y, m, 0).getDate();
     const totalMax = teams.reduce((s, t) => s + (t.maxDays || 0), 0);
@@ -6363,767 +6131,26 @@ function generateMonth(opts = {}) {
       msg += `\n\nTip: tocá el botón "⚖️ Auto-balancear para este mes"\nen el modal del generador y los ajusta automáticamente.`;
     }
     msg += `\n\n¿Continuar con la generación?`;
-    if (!confirm(msg)) {
-      // Si dijo que no, abrir directo el modal del generador para que pueda balancear
-      openGenSettings();
-      return;
-    }
+    if (!confirm(msg)) { openGenSettings(); return; }
   }
 
-  // === CHECK 1: el mes anterior tiene que tener datos (continuidad) ===
-  const prevY = m === 1 ? y - 1 : y;
-  const prevM = m === 1 ? 12 : m - 1;
-  // Para febrero y agosto (que vienen DESPUÉS de feria judicial), saltamos el check
-  // de continuidad porque enero/julio no se generan automáticamente.
-  const prevIsFeriaJud = (prevM === 1 || prevM === 7);
-  const prevData = loadMonthData(prevY, prevM);
-  if (!prevIsFeriaJud) {
-    if (Object.keys(prevData).length === 0) {
-      alert(`No se puede generar ${MES_NAMES[m-1]} ${y}.\n\nPrimero generá ${MES_NAMES[prevM-1]} ${prevY} (no tiene datos) para que el generador pueda continuar la rotación.`);
-      return;
-    }
-  }
+  if (!confirm(`Esto va a reemplazar TODOS los turnos de ${MES_NAMES[m - 1]} ${y} con una asignación generada. ¿Continuar?`)) return;
 
-  const msg = `Esto va a reemplazar TODOS los turnos de ${MES_NAMES[state.month - 1]} ${state.year} con una asignación generada. ¿Continuar?`;
-  if (!confirm(msg)) return;
-
-  const daysInMonth = new Date(y, m, 0).getDate();
-  const newData = {};
-  const usage = teams.map(() => 0);
-
-  // RECONSTRUIR el historial desde TODOS los meses persistidos (excluyendo el actual
-  // y enero/julio de feria). Esto evita que las regeneraciones del mismo mes se
-  // contaminen con los datos de la generación anterior. Cada vez que regenerás, el
-  // algoritmo arranca con un historial limpio y coherente.
-  const rebuilt = rebuildHistoryFromMonths(y, m);
-  let weekendIdx = rebuilt.weekendIdx;
-  // Aplicar shuffle si el usuario pidió otra distribución
-  if (shuffleOffset > 0) {
-    weekendIdx = (weekendIdx + shuffleOffset) % teams.length;
-  }
-  const recentWeekends = rebuilt.recentWeekends;
-  const teamHistory = rebuilt.teamHistory;
-  // Para alternar Alvaro/Martín en G.MAT cada finde
-  let lastGmat = rebuilt.lastGmat;
-  const teamKeys = teams.map(t => teamKey(t));
-  const histDays = teams.map((_, i) => (teamHistory[teamKeys[i]]?.totalDays || 0));
-  const unassignedDays = [];
-  // v78: registro de los slots donde hubo que aflojar alguna regla para no dejar
-  // el día vacío. Se le muestra al usuario al terminar de generar.
-  const relaxLog = [];
-
-  // Si el mes anterior es feria (enero o julio), recolectar cuánto trabajó
-  // cada equipo en la última semana. Esto se usa en la selección del PRIMER
-  // finde post-feria como un SCORE (no un hard exclude binario):
-  // - Equipos que NO trabajaron en feria → score más bajo → más probable de ser elegido
-  // - Equipos que trabajaron mucho → score alto → quedan al fondo de la cola
-  // v74: Regla estricta post-feria. Reemplaza los enfoques score-based de
-  // v72/v73 que no funcionaban con datos reales:
-  // - postFeriaRestTeams: equipos que trabajaron la ÚLTIMA SEMANA de feria
-  //   (bloqueados de Lun-Mar / Mié-Jue / Vie de la 1ra semana del mes post-feria)
-  // - feriaWeekendTeams: equipos que hicieron AL MENOS UN sábado o domingo
-  //   durante TODA la feria (bloqueados de findes en TODO el mes post-feria)
-  // La regla del cliente: "si un equipo hizo finde en feria, no puede hacer
-  // finde en el mes post-feria. Serán los primeros del mes siguiente."
-  // v87: los findes de feria ya no bloquean findes del mes siguiente (la feria
-  // queda fuera de la rotación). Sólo queda el descanso de Lun-Vie de la primera
-  // semana para quien trabajó la última semana de feria (regla blanda).
-  const postFeriaRestTeams = new Set();
-  if (prevM === 1 || prevM === 7) {
-    const prevDim = new Date(prevY, prevM, 0).getDate();
-    const nameToTeam = {};
-    teams.forEach((t, tIdx) => {
-      [t.a, t.b, t.c].filter(Boolean).forEach(name => { nameToTeam[name] = tIdx; });
-    });
-
-    // --- postFeriaRestTeams: últimos 7 días de feria (para descanso Lun-Vie) ---
-    const startD = Math.max(1, prevDim - 6);
-    for (let dd = startD; dd <= prevDim; dd++) {
-      const daySlots = prevData[String(dd)] || [];
-      daySlots.forEach(slot => {
-        if (!slot) return;
-        [slot[0], slot[1]].forEach(name => {
-          if (!name) return;
-          const tIdx = nameToTeam[name];
-          if (tIdx !== undefined) postFeriaRestTeams.add(tIdx);
-        });
-      });
-    }
-  }
-
-  // Si la rotación automática está activa, recalcular los maxDays para este mes
-  // (los equipos con menos historial reciben los cupos más altos)
-  const effectiveMaxes = capsForMonth(teams, y, m, teamHistory);
-  // v83: feriados ya trabajados por cada equipo (historial + lo asignado este mes).
-  const feriadosHist = teams.map((_, i) => teamHistory[teamKeys[i]]?.feriados || 0);
-  const feriadosNow = teams.map(() => 0);
-
-  // Helper: buscar índice del equipo que coincide con una dupla [a, b].
-  // v77: antes exigía coincidencia EXACTA del par, así que cualquier día editado
-  // a mano o con un reemplazo (ej: ["Frias","Martinez"], que no es un equipo de
-  // la config) devolvía -1 y quedaba INVISIBLE para las reglas de descanso y de
-  // continuidad. Ahora, si no hay par exacto, caemos al matcher flexible que
-  // identifica el equipo por cualquiera de sus integrantes.
-  function findTeamIdxBySlot(slotPair) {
-    if (!slotPair) return -1;
-    const exact = teams.findIndex(t =>
-      (t.a === slotPair[0] && t.b === slotPair[1]) ||
-      (t.a === slotPair[1] && t.b === slotPair[0])
-    );
-    if (exact >= 0) return exact;
-    return teamIdxForSlotFlexible(slotPair, teams);
-  }
-
-  // --- Descanso post-viernes, a nivel PERSONA ---
-  // La regla del cliente es sobre personas, no sobre equipos: "si una persona
-  // está un viernes, no puede estar de lunes a viernes la semana siguiente".
-  // Trabajar con nombres (y no con índices de equipo) hace que la regla siga
-  // valiendo aunque el día se haya editado a mano, tenga un reemplazo o combine
-  // gente de dos equipos.
-  function peopleOnDay(dayData) {
-    const out = new Set();
-    (dayData || []).forEach(slot => {
-      if (!slot) return;
-      [slot[0], slot[1]].forEach(n => {
-        if (n && !GESTION_MATERIALES.includes(n)) out.add(n);
-      });
-    });
-    return out;
-  }
-
-  // Lunes (Date) de la semana representada por `wk`. Las claves de wk son
-  // 0=Lun … 6=Dom, así que restando el índice al día que haya en esa posición
-  // llegamos al lunes, incluso si la semana es parcial y no tiene lunes propio.
-  function weekMondayDate(wk) {
-    for (let i = 0; i <= 6; i++) {
-      if (wk[i] === null) continue;
-      const dt = new Date(y, m - 1, wk[i]);
-      dt.setDate(dt.getDate() - i);
-      return dt;
-    }
-    return null;
-  }
-
-  // Personas que trabajaron el VIERNES de la semana calendario anterior a la que
-  // arranca en `mondayDate`. Lee del mes que corresponda por fecha real.
-  // v77: reemplaza al viejo `lastWeekFridayTeam`, que se arrastraba como estado
-  // entre iteraciones y se equivocaba de semana cuando el mes anterior terminaba
-  // a mitad de semana (ej: octubre 2026 termina sábado 31 → se leía el viernes 23
-  // en lugar del 30, y noviembre arrancaba sin ninguna restricción).
-  function peopleOnPrevWeekFriday(mondayDate) {
-    if (!mondayDate) return new Set();
-    const fri = new Date(mondayDate);
-    fri.setDate(mondayDate.getDate() - 3);
-    const fy = fri.getFullYear(), fm = fri.getMonth() + 1, fd = fri.getDate();
-    if (fy === y && fm === m) return peopleOnDay(newData[String(fd)]);
-    // v87: la feria queda fuera de las reglas (tampoco genera descanso).
-    if (fy === prevY && fm === prevM && !prevIsFeriaJud) return peopleOnDay(prevData[String(fd)]);
-    return new Set();
-  }
-
-  // Equipos que tienen AL MENOS un integrante dentro del set de nombres.
-  function teamsWithAnyMember(nameSet) {
-    const out = new Set();
-    if (!nameSet || nameSet.size === 0) return out;
-    teams.forEach((t, i) => {
-      const members = [t.a, t.b, t.c].filter(Boolean);
-      if (members.some(n => nameSet.has(n))) out.add(i);
-    });
-    return out;
-  }
-
-  // Helper: equipos bloqueados por cumpleaños en alguno de los días dados
-  function teamsBlockedByBirthday(days) {
-    const blocked = new Set();
-    for (const d of days) {
-      if (d === null) continue;
-      const bd = birthdaysOn(y, m, d);
-      if (bd.length === 0) continue;
-      teams.forEach((t, i) => {
-        const members = [t.a, t.b, t.c].filter(Boolean);
-        if (members.some(name => bd.includes(name))) blocked.add(i);
-      });
-    }
-    return blocked;
-  }
-
-  // Análogo a teamsBlockedByBirthday pero para AUSENCIAS planificadas.
-  // Si algún miembro del equipo está ausente en alguno de los días, el equipo se bloquea.
-  function teamsBlockedByAbsence(days) {
-    const blocked = new Set();
-    const absences = loadAbsences();
-    if (absences.length === 0) return blocked;
-    for (const dd of days) {
-      if (dd === null) continue;
-      const absentNames = absentPeopleOn(y, m, dd, absences);
-      if (absentNames.size === 0) continue;
-      teams.forEach((t, i) => {
-        const members = [t.a, t.b, t.c].filter(Boolean);
-        if (members.some(name => absentNames.has(name))) blocked.add(i);
-      });
-    }
-    return blocked;
-  }
-
-  function canUse(idx, addDays) {
-    const max = effectiveMaxes[idx] != null ? effectiveMaxes[idx] : Infinity;
-    return (usage[idx] + addDays) <= max;
-  }
-
-  // Score: equipos con menos días este mes Y menos días históricos son preferidos.
-  // Peso fuerte al mes actual, suave al historial.
-  // v83: si el slot cae en feriado, se suma cuántos feriados hizo el equipo, para
-  // que los feriados roten entre todos en vez de caerle siempre al mismo.
-  // v87: en los intentos 2..N se suma un pequeño desempate pseudoaleatorio (fijo
-  // para cada intento, semana y equipo) para explorar otras combinaciones de días
-  // de semana. Menos de un día de peso: nunca da vuelta el balance del mes.
-  let _attempt = 0, _curWeek = 0;
-  function attemptNoise(idx) {
-    // "Probar otra distribución" (shuffleOffset) cambia la semilla: los findes
-    // siguen la rotación fija y lo que varía son los días de semana.
-    if (_attempt === 0 && !shuffleOffset) return 0;
-    let h = ((_attempt + shuffleOffset * 1000) * 73856093) ^ (_curWeek * 19349663) ^ ((idx + 1) * 83492791);
-    h = Math.imul(h ^ (h >>> 16), 2246822507) >>> 0;
-    return h % 9;
-  }
-  function effectiveScore(idx, feriado) {
-    const fer = feriado ? (feriadosHist[idx] + feriadosNow[idx]) * 10 : 0;
-    return usage[idx] * 10 + histDays[idx] + fer + attemptNoise(idx);
-  }
-
-  // Elige el mejor equipo disponible.
-  // - excludeHard: no se pueden usar (cap hit, ya usados esta semana, restricciones)
-  // - preferAvoid: preferir no usar (soft constraint, se ignora si no hay otra opción)
-  // opts.ignoreCap: permite pasarse del cupo máximo del equipo. Es el último
-  // recurso antes de dejar un día sin asignar (ver assignWeekdaySlot).
-  function pickBest(excludeHard, addDays, preferAvoid, opts = {}) {
-    const capOk = (i) => opts.ignoreCap || canUse(i, addDays);
-    let bestIdx = -1, bestScore = Infinity;
-    for (let i = 0; i < teams.length; i++) {
-      if (excludeHard.has(i)) continue;
-      if (preferAvoid && preferAvoid.has(i)) continue;
-      if (!capOk(i)) continue;
-      const s = effectiveScore(i, opts.feriado);
-      if (s < bestScore) { bestIdx = i; bestScore = s; }
-    }
-    if (bestIdx >= 0) return bestIdx;
-    // Fallback: ignorar preferAvoid
-    for (let i = 0; i < teams.length; i++) {
-      if (excludeHard.has(i)) continue;
-      if (!capOk(i)) continue;
-      const s = effectiveScore(i, opts.feriado);
-      if (s < bestScore) { bestIdx = i; bestScore = s; }
-    }
-    return bestIdx;
-  }
-
-  // Asignar slot completo (1+ días al mismo equipo). Salta feriados.
-  // Devuelve el índice del equipo asignado o -1 si no se pudo.
-  // opts.slotsOverride: composición exacta a escribir en lugar del plantel
-  // completo del equipo. Se usa para continuar un turno que arrancó el mes
-  // anterior, replicándolo tal cual estaba (ver la pre-asignación del día 1).
-  function assignSlot(teamIdx, days, opts = {}) {
-    if (teamIdx < 0) return -1;
-    const t = teams[teamIdx];
-    const override = opts.slotsOverride;
-    const members = override
-      ? [...new Set(override.flatMap(s => [s[0], s[1]]).filter(Boolean))]
-      : [t.a, t.b, t.c].filter(Boolean);
-    days.forEach(d => {
-      if (d === null) return;
-      if (isSkipDay(y, m, d)) return;
-      // Si algún miembro del equipo cumple años ese día, NO asignar
-      const bd = birthdaysOn(y, m, d);
-      if (members.some(name => bd.includes(name))) {
-        unassignedDays.push(d);
-        return;
-      }
-      let slots;
-      if (override) {
-        slots = deepCopy(override);
-      } else {
-        slots = [[t.a, t.b]];
-        if (t.c) slots.push([t.c, null]);
-      }
-      newData[String(d)] = slots;
-      usage[teamIdx]++;
-      if (isHoliday(y, m, d)) feriadosNow[teamIdx]++;
-    });
-    return teamIdx;
-  }
-
-  // Elige un equipo distinto para cada día de `realDays` (1 día cada uno) SIN
-  // asignar nada todavía. Devuelve null si algún día se queda sin candidato, así
-  // el que llama decide qué hacer en vez de quedar con el slot cubierto a medias.
-  function planSplit(realDays, excludeHard, preferAvoid, opts = {}) {
-    const localUsed = new Set(excludeHard);
-    const picks = [];
-    for (const d of realDays) {
-      const i = pickBest(localUsed, 1, preferAvoid, opts);
-      if (i < 0) return null;
-      localUsed.add(i);
-      picks.push(i);
-    }
-    return picks;
-  }
-
-  // Asignar un slot de 2 días: primero intenta un solo equipo. Si no hay,
-  // PARTE el slot en 2 equipos distintos (1 día cada uno).
-  function assignTwoDaySlot(days, excludeHard, preferAvoid) {
-    const realDays = days.filter(d => d !== null && !isSkipDay(y, m, d));
-    const addDays = realDays.length;
-    if (addDays === 0) return -1;
-
-    // Intento 1: un solo equipo para los 2 días
-    const idx = pickBest(excludeHard, addDays, preferAvoid);
-    if (idx >= 0) {
-      assignSlot(idx, days);
-      return idx;
-    }
-
-    // Intento 2: partir en 2 equipos distintos (1 día cada uno)
-    // Solo si hay realmente 2 días reales y la asignación de 2 falló por cap
-    if (addDays === 2) {
-      const localUsed = new Set(excludeHard);
-      let lastUsed = -1;
-      for (const d of days) {
-        if (d === null || isSkipDay(y, m, d)) continue;
-        const i = pickBest(localUsed, 1, preferAvoid);
-        if (i >= 0) {
-          assignSlot(i, [d]);
-          localUsed.add(i);
-          lastUsed = i;
-        } else {
-          unassignedDays.push(d);
-        }
-      }
-      return lastUsed;
-    }
-
-    // No se pudo
-    days.forEach(d => {
-      if (d !== null && !isSkipDay(y, m, d)) unassignedDays.push(d);
-    });
-    return -1;
-  }
-
-  // Agrupar días por semana (Lun=arranque)
-  const weeks = [];
-  let current = null;
-  for (let d = 1; d <= daysInMonth; d++) {
-    const dt = new Date(y, m - 1, d);
-    let dow = dt.getDay();
-    dow = dow === 0 ? 6 : dow - 1; // 0=Lun ... 6=Dom
-    if (current === null || dow === 0) {
-      current = { 0: null, 1: null, 2: null, 3: null, 4: null, 5: null, 6: null };
-      weeks.push(current);
-    }
-    current[dow] = d;
-  }
-
-  // === CONTINUIDAD CROSS-MONTH ===
-  // Si el mes anterior terminó en medio de un slot (Lun, Mié o Sáb),
-  // el día 1 del mes nuevo continúa ese slot con el mismo equipo.
-  const prevDaysInMonth = new Date(prevY, prevM, 0).getDate();
-  const lastDayOfPrev = new Date(prevY, prevM - 1, prevDaysInMonth);
-  const lastDow = lastDayOfPrev.getDay(); // 0=Dom, 1=Lun, 2=Mar, 3=Mié, 4=Jue, 5=Vie, 6=Sáb
-  const lastTeamSlot = prevData[String(prevDaysInMonth)]?.[0];
-  const lastTeamIdx = findTeamIdxBySlot(lastTeamSlot);
-
-  let preAssignedDay1 = false;
-  let preAssignedSlotType = null;  // 'monTue' | 'wedThu' | 'satSun'
-  let preAssignedTeamIdx = -1;
-
-  // v87: si el mes anterior es de feria, no se continúa su último turno: la feria
-  // tiene su propia organización y el mes regular arranca limpio.
-  if (lastTeamIdx >= 0 && !prevIsFeriaJud) {
-    if (lastDow === 1)      preAssignedSlotType = 'monTue';  // Lun → Mar arranca nuevo mes
-    else if (lastDow === 3) preAssignedSlotType = 'wedThu';  // Mié → Jue
-    else if (lastDow === 6) preAssignedSlotType = 'satSun';  // Sáb → Dom
-
-    if (preAssignedSlotType) {
-      // Pre-asignar día 1 al mismo equipo (completa el slot que arrancó el mes pasado).
-      // v77: se replica la composición EXACTA del último día del mes anterior en
-      // vez del plantel completo del equipo. Antes, continuar un turno de
-      // "Sallas + Ibañez" reincorporaba al 3er integrante (Martinez) que no
-      // estaba en ese turno — y si esa persona venía de trabajar el viernes,
-      // rompía la regla de descanso sin que nada lo detectara.
-      const prevLastSlots = (prevData[String(prevDaysInMonth)] || [])
-        .filter(s => s && (s[0] || s[1]) && ![s[0], s[1]].every(n => !n || GESTION_MATERIALES.includes(n)));
-      assignSlot(lastTeamIdx, [1], {
-        slotsOverride: prevLastSlots.length > 0 ? prevLastSlots : null,
-      });
-      preAssignedDay1 = true;
-      preAssignedTeamIdx = lastTeamIdx;
-    }
-  }
-
-  // === INICIALIZAR lastSlotTeam DESDE LA ÚLTIMA SEMANA COMPLETA DEL MES ANTERIOR ===
-  // La "última semana completa" es la que termina antes del slot que cruza meses
-  // (o la última semana del mes si no hay cruce).
-  let spanStart;
-  if (lastDow === 0) spanStart = null;  // Domingo: la semana cerró exactamente, sin cruce
-  else spanStart = prevDaysInMonth - (lastDow - 1);  // Lun=1 → spanStart=lastDay; Sáb=6 → spanStart=lastDay-5
-
-  const lastFullWeekEnd = spanStart !== null ? spanStart - 1 : prevDaysInMonth;
-  const lastFullWeekStart = Math.max(1, lastFullWeekEnd - 6);
-
-  // Track del último equipo en cada slot la semana anterior
-  // Reglas HARD:
-  //   1. Mismo equipo NO puede hacer el mismo slot 2 semanas seguidas
-  //   2. Si un equipo hizo VIERNES la semana pasada, solo puede hacer
-  //      el fin de semana (no Lun-Mar, Mié-Jue, Vie de esta semana)
-  // El descanso post-viernes ya no se arrastra como estado: cada semana consulta
-  // el viernes de la semana calendario anterior con peopleOnPrevWeekFriday().
-  const lastSlotTeam = { weekend: -1, monTue: -1, wedThu: -1, fri: -1 };
-
-  // Descanso post-finde (v87, a nivel PERSONA y cruzando meses): quien hizo el
-  // sábado o domingo anterior a este lunes no hace Lun-Mar. Antes se arrastraba el
-  // equipo del finde como estado y arrancaba vacío cada mes, así que el finde del
-  // 27/2 no impedía volver el lunes 1/3. La feria (mes anterior ene/jul) no cuenta.
-  function peopleOnPrevWeekend(mondayDate) {
-    const out = new Set();
-    if (!mondayDate) return out;
-    [2, 1].forEach(back => {
-      const dt = new Date(mondayDate);
-      dt.setDate(mondayDate.getDate() - back);
-      const fy = dt.getFullYear(), fm = dt.getMonth() + 1, fd = dt.getDate();
-      let set = null;
-      if (fy === y && fm === m) set = peopleOnDay(newData[String(fd)]);
-      else if (fy === prevY && fm === prevM && !prevIsFeriaJud) set = peopleOnDay(prevData[String(fd)]);
-      if (set) set.forEach(n => out.add(n));
-    });
-    return out;
-  }
-
-  // Para CADA equipo, registro qué tipo de slot SEMANAL hizo la última vez.
-  // Así, cuando el equipo vuelve a tocar la semana siguiente, le preferimos
-  // un slot distinto al que hizo. Ej: si hizo Mié-Jue, prefiero darle Lun-Mar.
-  // Valores posibles: 'monTue' | 'wedThu' | 'fri' | undefined.
-  const teamLastWeekdaySlot = {};
-
-  // Recorrer la última semana completa del mes anterior buscando los equipos por slot
-  for (let d = lastFullWeekEnd; d >= lastFullWeekStart; d--) {
-    if (d < 1 || prevIsFeriaJud) break;
-    const dt = new Date(prevY, prevM - 1, d);
-    const dow = dt.getDay();  // 0=Dom, 1=Lun, ..., 6=Sáb
-
-    const slot = prevData[String(d)]?.[0];
-    if (!slot) continue;
-    const teamIdx = findTeamIdxBySlot(slot);
-    if (teamIdx < 0) continue;
-
-    if (dow === 1 || dow === 2) {
-      if (lastSlotTeam.monTue < 0) lastSlotTeam.monTue = teamIdx;
-    } else if (dow === 3 || dow === 4) {
-      if (lastSlotTeam.wedThu < 0) lastSlotTeam.wedThu = teamIdx;
-    } else if (dow === 5) {
-      if (lastSlotTeam.fri < 0) lastSlotTeam.fri = teamIdx;
-    } else {
-      if (lastSlotTeam.weekend < 0) lastSlotTeam.weekend = teamIdx;
-    }
-  }
-
-  // Si hay pre-asignación (slot que cruza meses), actualizar lastSlotTeam para que
-  // la semana siguiente no repita ese mismo equipo en el mismo slot
-  if (preAssignedDay1) {
-    if (preAssignedSlotType === 'monTue')      lastSlotTeam.monTue = preAssignedTeamIdx;
-    else if (preAssignedSlotType === 'wedThu') lastSlotTeam.wedThu = preAssignedTeamIdx;
-    else if (preAssignedSlotType === 'satSun') lastSlotTeam.weekend = preAssignedTeamIdx;
-  }
-
-  // v87: primero se asignan TODOS los findes del mes y después los días de
-  // semana. Antes iba semana por semana, y los días de semana podían gastar el
-  // cupo del equipo al que le tocaba el finde siguiente: la rotación se salteaba
-  // a ese equipo y repetía otro (ej: febrero 2027 con dos findes del mismo equipo).
-  const weekendTeams = [];
-  weeks.forEach((wk, weekIdx) => {
-    const used = new Set();
-
-    // Si en la primera semana ya pre-asignamos el día 1, marcamos el equipo como
-    // "usado en esta semana" para que no se repita en otros slots de la misma semana
-    if (weekIdx === 0 && preAssignedDay1) {
-      used.add(preAssignedTeamIdx);
-    }
-
-    // === Slot Sat-Sun: rotación global + evitar últimos 6 findes ===
-    const hasSat = wk[5] !== null;
-    const hasSun = wk[6] !== null;
-    let thisWeekendTeam = -1;
-    if ((hasSat || hasSun) && !(weekIdx === 0 && preAssignedSlotType === 'satSun')) {
-      const realCount = (hasSat && !isSkipDay(y, m, wk[5]) ? 1 : 0) +
-                        (hasSun && !isSkipDay(y, m, wk[6]) ? 1 : 0);
-      // v87: el finde le toca al equipo que hace MÁS TIEMPO que no hace uno
-      // (o que nunca hizo). Con 7 equipos esto da el ciclo "1 equipo por finde
-      // hasta completar todos" y se repite en el mismo orden. Si el que sigue no
-      // puede (ya trabaja otro bloque esa semana, cumpleaños, ausencia o cupo),
-      // pasa el siguiente más antiguo y el salteado queda primero para el finde
-      // que viene: se corre un lugar, no se rompe la rueda.
-      // La feria (enero/julio) no cuenta: rebuildHistoryFromMonths no la incluye.
-      const blocked = new Set(used);
-      teamsBlockedByBirthday([wk[5], wk[6]]).forEach(i => blocked.add(i));
-      teamsBlockedByAbsence([wk[5], wk[6]]).forEach(i => blocked.add(i));
-      const rotStart = weekendIdx % teams.length;
-      let bestKey = null;
-      for (let i = 0; i < teams.length; i++) {
-        if (blocked.has(i) || !canUse(i, realCount)) continue;
-        // Más antiguo primero (-1 = nunca); en empate, el orden de rotación
-        const key = [recentWeekends.lastIndexOf(i), (i - rotStart + teams.length) % teams.length];
-        if (!bestKey || key[0] < bestKey[0] || (key[0] === bestKey[0] && key[1] < bestKey[1])) {
-          bestKey = key;
-          thisWeekendTeam = i;
-        }
-      }
-      // Último recurso compartido: el menos usado (para ambos paths)
-      if (thisWeekendTeam < 0) thisWeekendTeam = pickBest(used, realCount, null);
-
-      // Asignar (con posible split si no hay 1 equipo para 2 días)
-      if (realCount === 2 && thisWeekendTeam < 0) {
-        thisWeekendTeam = assignTwoDaySlot([wk[5], wk[6]], used, null);
-      } else if (thisWeekendTeam >= 0) {
-        assignSlot(thisWeekendTeam, [wk[5], wk[6]]);
-      }
-      if (thisWeekendTeam >= 0) {
-        used.add(thisWeekendTeam);
-        lastSlotTeam.weekend = thisWeekendTeam;
-        recentWeekends.push(thisWeekendTeam);
-        weekendIdx++;
-
-        // GESTIÓN DE MATERIALES: alternar Alvaro/Martín cada finde no-feria.
-        // Si el último fue ALVARO, este finde es MARTIN, y viceversa.
-        // (en feria no se asigna G.MAT — la lógica los considera "extras" ahí)
-        const currentGmat = lastGmat === 'ALVARO' ? 'MARTIN' : 'ALVARO';
-        if (hasSat && wk[5] !== null) {
-          if (!newData[String(wk[5])]) newData[String(wk[5])] = [];
-          newData[String(wk[5])].push([currentGmat, null]);
-        }
-        if (hasSun && wk[6] !== null) {
-          if (!newData[String(wk[6])]) newData[String(wk[6])] = [];
-          newData[String(wk[6])].push([currentGmat, null]);
-        }
-        lastGmat = currentGmat;
-      }
-    } else if (weekIdx === 0 && preAssignedSlotType === 'satSun') {
-      // Slot Sáb-Dom ya pre-asignado (día 1 = Domingo, continúa el slot del mes anterior)
-      thisWeekendTeam = preAssignedTeamIdx;
-      lastSlotTeam.weekend = preAssignedTeamIdx;
-      // v82: el G.MAT también continúa. La pre-asignación descarta los slots de
-      // G.MAT del sábado, así que el domingo 1 quedaba sin gestión de materiales
-      // (ej: noviembre 2026). Se repite quien la hizo el sábado; la alternancia
-      // sigue normal el finde siguiente.
-      const satGmat = findGmatSlot(prevData[String(prevDaysInMonth)]);
-      const gmat = satGmat ? satGmat.name : lastGmat;
-      if (gmat && wk[6] !== null) {
-        if (!newData[String(wk[6])]) newData[String(wk[6])] = [];
-        newData[String(wk[6])].push([gmat, null]);
-      }
-    }
-
-    weekendTeams[weekIdx] = thisWeekendTeam;
-  });
-
-  // Segunda pasada: días de semana, sabiendo ya quién hace cada finde.
-  // v87: se corre varias veces (con distintos desempates) y se queda la que menos
-  // reglas tuvo que aflojar. El primer intento es el de siempre, sin desempate.
-  function runWeekdayPass() {
-  weeks.forEach((wk, weekIdx) => {
-    _curWeek = weekIdx;
-    const used = new Set();
-    if (weekIdx === 0 && preAssignedDay1) used.add(preAssignedTeamIdx);
-    const thisWeekendTeam = weekendTeams[weekIdx];
-    if (thisWeekendTeam >= 0) used.add(thisWeekendTeam);
-
-    // Personas que trabajaron el viernes de la semana calendario anterior.
-    const prevFridayPeople = peopleOnPrevWeekFriday(weekMondayDate(wk));
-    const prevWeekendTeams = teamsWithAnyMember(peopleOnPrevWeekend(weekMondayDate(wk)));
-
-    // === Asignación de un slot de días de semana, con relajación POR CAPAS ===
-    // v78: antes, si todas las restricciones chocaban, el día quedaba VACÍO y
-    // sólo se avisaba con un toast que desaparecía. Pasaba seguido: en 12 meses
-    // de prueba quedaban 14 días sin turno, y no por falta de cupo (los equipos
-    // llegaban a 4 días teniendo 5 disponibles) sino porque las reglas se
-    // bloqueaban entre sí sobre el final del mes.
-    //
-    // Ahora se intenta con todas las reglas puestas y, si no hay candidato, se
-    // van aflojando de la MÁS DÉBIL a la MÁS FUERTE, registrando cuál se aflojó
-    // para poder mostrárselo al usuario. Nunca se relajan: equipo ya usado esta
-    // semana, cumpleaños y ausencias.
-    function assignWeekdaySlot(slotName, days, sameSlotTeam) {
-      const realDays = days.filter(d => d !== null && !isSkipDay(y, m, d));
-      if (realDays.length === 0) return -1;
-      const addDays = realDays.length;
-      const feriado = realDays.some(d => isHoliday(y, m, d));
-
-      // NUNCA se relajan: equipo ya usado esta semana, cumpleaños, ausencias y
-      // el descanso post-viernes. Este último es la regla más importante del
-      // turnero, así que preferimos pasarnos del cupo de un equipo antes que
-      // romperla (y, en el peor caso, dejar el día vacío para que lo resuelva
-      // una persona).
-      const base = new Set(used);
-      teamsBlockedByBirthday(days).forEach(i => base.add(i));
-      teamsBlockedByAbsence(days).forEach(i => base.add(i));
-      teamsWithAnyMember(prevFridayPeople).forEach(i => base.add(i));
-
-      // Capas ordenadas de la más débil (se afloja primero) a la más fuerte.
-      const layers = [];
-      if (sameSlotTeam >= 0) {
-        layers.push({ label: 'rotación de slot', set: new Set([sameSlotTeam]) });
-      }
-      // v82: el descanso post-finde es sólo Lun-Mar (sáb-dom-lun-mar serían 4 días
-      // seguidos). Antes se aplicaba también a Mié-Jue y Viernes: más estricto que
-      // la regla y que el informe, lo que trababa el final de mes y obligaba a
-      // partir slots o pasarse de cupo.
-      if (slotName === 'monTue' && prevWeekendTeams.size > 0) {
-        layers.push({ label: 'descanso post-finde', set: new Set(prevWeekendTeams) });
-      }
-      if (weekIdx === 0 && postFeriaRestTeams.size > 0) {
-        layers.push({ label: 'descanso post-feria', set: new Set(postFeriaRestTeams) });
-      }
-
-      const preferAvoid = new Set();
-      teams.forEach((_, i) => {
-        if (teamLastWeekdaySlot[i] === slotName) preferAvoid.add(i);
-      });
-
-      const commit = (idx, relaxed) => {
-        if (relaxed.length > 0) relaxLog.push({ days: realDays.slice(), rules: relaxed });
-        used.add(idx);
-        lastSlotTeam[slotName] = idx;
-        teamLastWeekdaySlot[idx] = slotName;
-        return idx;
-      };
-      // Slot partido: cada día a un equipo distinto. Los DOS quedan marcados como
-      // usados en la semana (antes sólo el último, y el primero podía repetir).
-      const commitSplit = (picks, relaxed) => {
-        picks.forEach((i, k) => {
-          assignSlot(i, [realDays[k]]);
-          used.add(i);
-          teamLastWeekdaySlot[i] = slotName;
-        });
-        return commit(picks[picks.length - 1], relaxed);
-      };
-
-      for (let drop = 0; drop <= layers.length; drop++) {
-        const ex = new Set(base);
-        for (let i = drop; i < layers.length; i++) layers[i].set.forEach(v => ex.add(v));
-        const relaxed = layers.slice(0, drop).map(l => l.label);
-
-        const idx = pickBest(ex, addDays, preferAvoid, { feriado });
-        if (idx >= 0) {
-          assignSlot(idx, days);
-          return commit(idx, relaxed);
-        }
-
-        // Con todo relajado, probar partir el slot entre dos equipos distintos.
-        // v82: sólo si se cubren LOS DOS días. Antes, si el segundo no tenía
-        // candidato, el primero quedaba asignado, el otro vacío, y no se probaba
-        // el recurso de pasarse del cupo (ej: jueves 27/5/2027 sin turno).
-        if (drop === layers.length && addDays === 2) {
-          const picks = planSplit(realDays, ex, preferAvoid, { feriado });
-          if (picks) return commitSplit(picks, [...relaxed, 'slot partido en dos equipos']);
-        }
-      }
-
-      // Último recurso antes de dejar el día vacío: pasarse del cupo del equipo.
-      const allLayers = layers.map(l => l.label);
-      const idxCap = pickBest(base, addDays, preferAvoid, { ignoreCap: true, feriado });
-      if (idxCap >= 0) {
-        assignSlot(idxCap, days);
-        return commit(idxCap, [...allLayers, 'cupo máximo del equipo']);
-      }
-      if (addDays === 2) {
-        const picks = planSplit(realDays, base, preferAvoid, { ignoreCap: true, feriado });
-        if (picks) return commitSplit(picks, [...allLayers, 'slot partido en dos equipos', 'cupo máximo del equipo']);
-      }
-
-      realDays.forEach(d => unassignedDays.push(d));
-      return -1;
-    }
-
-    // === Slot Lun-Mar ===
-    const hasMon = wk[0] !== null, hasTue = wk[1] !== null;
-    if ((hasMon || hasTue) && !(weekIdx === 0 && preAssignedSlotType === 'monTue')) {
-      assignWeekdaySlot('monTue', [wk[0], wk[1]], lastSlotTeam.monTue);
-    } else if (weekIdx === 0 && preAssignedSlotType === 'monTue') {
-      // Slot Lun-Mar ya pre-asignado (día 1 = Martes, continúa)
-      lastSlotTeam.monTue = preAssignedTeamIdx;
-      teamLastWeekdaySlot[preAssignedTeamIdx] = 'monTue';
-    }
-
-    // === Slot Mié-Jue ===
-    const hasWed = wk[2] !== null, hasThu = wk[3] !== null;
-    if ((hasWed || hasThu) && !(weekIdx === 0 && preAssignedSlotType === 'wedThu')) {
-      assignWeekdaySlot('wedThu', [wk[2], wk[3]], lastSlotTeam.wedThu);
-    } else if (weekIdx === 0 && preAssignedSlotType === 'wedThu') {
-      lastSlotTeam.wedThu = preAssignedTeamIdx;
-      teamLastWeekdaySlot[preAssignedTeamIdx] = 'wedThu';
-    }
-
-    // === Slot Viernes ===
-    const hasFri = wk[4] !== null;
-    if (hasFri) {
-      assignWeekdaySlot('fri', [wk[4]], lastSlotTeam.fri);
-    }
-
-    // Los descansos post-viernes y post-finde no se arrastran como estado: la
-    // semana que viene los lee directamente de newData / prevData.
-  });
-  }
-
-  // Cuánto "costó" un intento: reglas aflojadas (las más importantes pesan más)
-  // y días sin cubrir.
-  const RELAX_COST = { 'cupo máximo del equipo': 5, 'descanso post-finde': 4,
-    'slot partido en dos equipos': 3, 'descanso post-feria': 2, 'rotación de slot': 1 };
-  const snap = {
-    data: deepCopy(newData), usage: usage.slice(), fer: feriadosNow.slice(),
-    lastSlot: { ...lastSlotTeam }, lastWeekday: { ...teamLastWeekdaySlot },
-    relax: relaxLog.length, unassigned: unassignedDays.length,
-  };
-  const restore = () => {
-    Object.keys(newData).forEach(k => delete newData[k]);
-    Object.assign(newData, deepCopy(snap.data));
-    snap.usage.forEach((v, i) => { usage[i] = v; });
-    snap.fer.forEach((v, i) => { feriadosNow[i] = v; });
-    Object.keys(lastSlotTeam).forEach(k => { lastSlotTeam[k] = snap.lastSlot[k]; });
-    Object.keys(teamLastWeekdaySlot).forEach(k => delete teamLastWeekdaySlot[k]);
-    Object.assign(teamLastWeekdaySlot, snap.lastWeekday);
-    relaxLog.length = snap.relax;
-    unassignedDays.length = snap.unassigned;
-  };
-  const attemptCost = () =>
-    relaxLog.slice(snap.relax).reduce((a, e) => a + e.rules.reduce((b, r) => b + (RELAX_COST[r] || 1), 0), 0) +
-    (unassignedDays.length - snap.unassigned) * 50;
-  const ATTEMPTS = 40;
-  let best = null;
-  for (let at = 0; at < ATTEMPTS; at++) {
-    if (at > 0) restore();
-    _attempt = at;
-    runWeekdayPass();
-    const c = attemptCost();
-    if (!best || c < best.cost) best = { at, cost: c };
-    if (c === 0) break;
-  }
-  if (best.at !== _attempt) {
-    restore();
-    _attempt = best.at;
-    runWeekdayPass();
-  }
+  const r = motor.generar(y, m, { shuffleOffset });
+  if (!r.ok) { alert(r.texto || 'No se pudo generar el mes'); return; }
 
   // Guardar mes
-  state.data = newData;
-  saveMonthData(y, m, newData);
-  saveWeekendRotation(weekendIdx);
-  saveRecentWeekends(recentWeekends);
+  state.data = r.data;
+  saveMonthData(y, m, r.data);
+  saveWeekendRotation(r.weekendIdx);
+  saveRecentWeekends(r.recentWeekends);
 
   state.selectedDay = null;
   rerenderActiveView(); renderDetail();
 
-  // v78: en vez de un toast que se va en 3 segundos, se abre el informe de
-  // reglas con lo que quedó pendiente. Si salió todo limpio, sólo el toast.
-  // Se guarda con la clave del mes: el informe de OTRO mes no debe mostrar las
-  // reglas que se aflojaron acá.
-  state._lastRelaxLog = { key: `${y}-${m}`, log: relaxLog };
-  const report = validateMonth(y, m, { relaxLog });
+  // v78: informe de reglas con lo que quedó pendiente (por mes).
+  state._lastRelaxLog = { key: `${y}-${m}`, log: r.relaxLog };
+  const report = validateMonth(y, m, { relaxLog: r.relaxLog });
   if (report.issues.length > 0) {
     showToast('Turnos generados — revisá el informe');
     openValidateModal(report);
@@ -7137,284 +6164,14 @@ function generateMonth(opts = {}) {
 // Trabaja sobre los DATOS GUARDADOS, no sobre el estado interno del generador,
 // así que también detecta problemas introducidos editando días a mano.
 // Mira el mes anterior y el siguiente para las reglas que cruzan semanas.
-const VALIDATE_SEVERITY = { error: 0, warn: 1, info: 2 };
+const VALIDATE_SEVERITY = TurnosGen.VALIDATE_SEVERITY;
 
 // v84: todas las reglas que revisa el informe, en el orden en que se muestran.
 // `key` coincide con el nombre que usa validateMonth al registrar un problema.
 // `regular`: sólo aplica a meses que no son de feria. `postFeria`: sólo feb/ago.
-const VALIDATE_RULES = [
-  { key: 'Día sin turno', name: 'Todos los días tienen equipo', desc: 'Salvo la feria judicial. Los feriados también se cubren.' },
-  { key: 'Descanso post-viernes', name: 'Descanso post-viernes', desc: 'Quien trabaja un viernes no vuelve de lunes a viernes de la semana siguiente.' },
-  { key: 'Descanso post-finde', name: 'Descanso post-finde', desc: 'Quien hace sábado/domingo no trabaja el lunes y martes siguientes.' },
-  { key: 'Un bloque por semana', name: 'Un bloque por semana', desc: 'Cada equipo hace un solo bloque (Lun-Mar, Mié-Jue, Vie o finde) por semana.', regular: true },
-  { key: 'Bloques completos', name: 'Bloques completos', desc: 'Lun-Mar y Mié-Jue los hace el mismo equipo los dos días.', regular: true },
-  { key: 'Rotación de bloque', name: 'Rotación de bloque', desc: 'Un equipo no repite el mismo bloque dos semanas seguidas.', regular: true },
-  { key: 'Rotación de findes', name: 'Rotación de findes', desc: `Un equipo por finde hasta completar todos: nadie repite hasta que pasen ${WEEKEND_RECENT_MIN_GAP} findes. Enero y julio (feria) no cuentan.`, regular: true },
-  { key: 'Gestión de materiales', name: 'Gestión de materiales', desc: 'Todos los findes tienen G. MAT. y se alternan ALVARO / MARTIN.', regular: true },
-  { key: 'Cupo excedido', name: 'Cupo por equipo', desc: 'Ningún equipo supera su cupo de días del mes.' },
-  { key: 'Cumpleaños', name: 'Cumpleaños', desc: 'Nadie trabaja el día de su cumpleaños.' },
-  { key: 'Ausencia', name: 'Ausencias', desc: 'Nadie está de turno en un día que figura ausente.' },
-];
+const VALIDATE_RULES = TurnosGen.VALIDATE_RULES;
 
-function validateMonth(y, m, opts = {}) {
-  const cfg = loadGenConfig();
-  const teams = cfg.teams || [];
-  const issues = [];
-  const dim = new Date(y, m, 0).getDate();
-
-  const add = (severity, rule, day, text) => issues.push({ severity, rule, day, text });
-
-  // --- Línea de tiempo continua: mes anterior + este + siguiente ---
-  // Necesaria para las reglas "semana siguiente", que cruzan el borde del mes.
-  const prevY = m === 1 ? y - 1 : y, prevM = m === 1 ? 12 : m - 1;
-  const nextY = m === 12 ? y + 1 : y, nextM = m === 12 ? 1 : m + 1;
-  const dataOf = (yy, mm) =>
-    (yy === state.year && mm === state.month) ? state.data : loadMonthData(yy, mm);
-
-  const timeline = [];
-  [[prevY, prevM], [y, m], [nextY, nextM]].forEach(([yy, mm]) => {
-    const data = dataOf(yy, mm);
-    const n = new Date(yy, mm, 0).getDate();
-    for (let d = 1; d <= n; d++) {
-      const people = [];
-      (data[String(d)] || []).forEach(slot => {
-        if (!slot) return;
-        [slot[0], slot[1]].forEach(nm => {
-          if (nm && !GESTION_MATERIALES.includes(nm)) people.push(nm);
-        });
-      });
-      timeline.push({ y: yy, m: mm, d, dt: new Date(yy, mm - 1, d), people, isCurrent: mm === m && yy === y });
-    }
-  });
-
-  const mondayOf = (dt) => {
-    const x = new Date(dt);
-    x.setDate(dt.getDate() - ((dt.getDay() + 6) % 7));
-    x.setHours(0, 0, 0, 0);
-    return x.getTime();
-  };
-  const WEEK = 7 * 24 * 3600 * 1000;
-  const fmt = (x) => `${['dom','lun','mar','mié','jue','vie','sáb'][x.dt.getDay()]} ${x.d}/${x.m}`;
-
-  // === R1: descanso post-viernes (PERSONA) ===
-  // Quien trabaja un viernes no vuelve de lunes a viernes de la semana siguiente.
-  // El fin de semana sí está permitido.
-  timeline.filter(x => x.dt.getDay() === 5 && x.m !== 1 && x.m !== 7).forEach(vie => {
-    const nextWeek = mondayOf(vie.dt) + WEEK;
-    vie.people.forEach(p => {
-      timeline.forEach(x => {
-        const dow = x.dt.getDay();
-        if (dow === 0 || dow === 6) return;
-        if (mondayOf(x.dt) !== nextWeek) return;
-        if (!x.people.includes(p)) return;
-        if (!vie.isCurrent && !x.isCurrent) return;   // ambos fuera del mes: no es asunto nuestro
-        add('error', 'Descanso post-viernes', x.isCurrent ? x.d : vie.d,
-          `${p} trabaja el viernes ${fmt(vie)} y vuelve el ${fmt(x)}`);
-      });
-    });
-  });
-
-  // === R2: descanso post-finde (PERSONA) ===
-  // Quien hace sábado/domingo no arranca el lunes o martes siguiente
-  // (evita 4 días seguidos: sáb-dom-lun-mar).
-  timeline.filter(x => x.dt.getDay() === 6 && x.m !== 1 && x.m !== 7).forEach(sab => {
-    const nextWeek = mondayOf(sab.dt) + WEEK;
-    const finde = new Set(sab.people);
-    const dom = timeline.find(x => x.dt.getTime() === sab.dt.getTime() + 24 * 3600 * 1000);
-    if (dom) dom.people.forEach(p => finde.add(p));
-    finde.forEach(p => {
-      timeline.forEach(x => {
-        const dow = x.dt.getDay();
-        if (dow !== 1 && dow !== 2) return;
-        if (mondayOf(x.dt) !== nextWeek) return;
-        if (!x.people.includes(p)) return;
-        if (!sab.isCurrent && !x.isCurrent) return;
-        add('warn', 'Descanso post-finde', x.isCurrent ? x.d : sab.d,
-          `${p} hace el finde del ${fmt(sab)} y vuelve el ${fmt(x)}`);
-      });
-    });
-  });
-
-  // === R3: días sin turno asignado (ignora la feria judicial; los feriados se trabajan) ===
-  const data = dataOf(y, m);
-  for (let d = 1; d <= dim; d++) {
-    if (isSkipDay(y, m, d)) continue;
-    const slots = data[String(d)] || [];
-    const hasReal = slots.some(s => s && (s[0] || s[1]) &&
-      ![s[0], s[1]].every(n => !n || GESTION_MATERIALES.includes(n)));
-    if (!hasReal) {
-      add('error', 'Día sin turno', d, `El día ${d} no tiene ningún equipo asignado`);
-    }
-  }
-
-  // === R4: cupo máximo por equipo ===
-  // v82: con la rotación automática activa, el cupo de cada equipo es el rotado
-  // (el mismo que usó el generador), no el de la configuración. Antes el informe
-  // marcaba "cupo excedido" a equipos que estaban dentro de su cupo rotado.
-  const maxes = capsForMonth(teams, y, m);
-  const usage = teams.map(() => 0);
-  for (let d = 1; d <= dim; d++) {
-    const main = (data[String(d)] || [])[0];
-    if (!main) continue;
-    const idx = teamIdxForSlotFlexible(main, teams);
-    if (idx >= 0) usage[idx]++;
-  }
-  teams.forEach((t, i) => {
-    const max = maxes[i] || 0;
-    if (max > 0 && usage[i] > max) {
-      add('warn', 'Cupo excedido', null,
-        `${t.a} + ${t.b} tiene ${usage[i]} días y su cupo es ${max}`);
-    }
-  });
-
-  // === R5: cumpleaños trabajando ===
-  for (let d = 1; d <= dim; d++) {
-    const bd = birthdaysOn(y, m, d);
-    if (bd.length === 0) continue;
-    const dayPeople = timeline.find(x => x.isCurrent && x.d === d)?.people || [];
-    bd.filter(p => dayPeople.includes(p)).forEach(p => {
-      add('warn', 'Cumpleaños', d, `${p} está de turno el día ${d} y es su cumpleaños`);
-    });
-  }
-
-  // === R6: ausencia planificada trabajando ===
-  const absences = loadAbsences();
-  if (absences.length > 0) {
-    for (let d = 1; d <= dim; d++) {
-      const absent = absentPeopleOn(y, m, d, absences);
-      if (absent.size === 0) continue;
-      const dayPeople = timeline.find(x => x.isCurrent && x.d === d)?.people || [];
-      dayPeople.filter(p => absent.has(p)).forEach(p => {
-        add('error', 'Ausencia', d, `${p} está de turno el día ${d} pero figura ausente`);
-      });
-    }
-  }
-
-  // === v84: reglas de estructura del turnero ===
-  const shortName = (i) => [teams[i].a, teams[i].b].filter(Boolean).join(' + ');
-  const mainTeam = (dd) => {
-    const main = (data[String(dd)] || [])[0];
-    return main ? teamIdxForSlotFlexible(main, teams) : -1;
-  };
-  const blockOf = (dow) => (dow === 1 || dow === 2) ? 'monTue'
-    : (dow === 3 || dow === 4) ? 'wedThu' : dow === 5 ? 'fri' : 'weekend';
-  const BLOCK_NAME = { monTue: 'Lun-Mar', wedThu: 'Mié-Jue', fri: 'Viernes', weekend: 'Sáb-Dom' };
-  const isFeriaMonth = (m === 1 || m === 7);
-
-  if (!isFeriaMonth) {
-    // R8: un equipo, un solo bloque por semana (Lun-Dom)
-    const weeks = {};
-    for (let d = 1; d <= dim; d++) {
-      const idx = mainTeam(d);
-      if (idx < 0) continue;
-      const dt = new Date(y, m - 1, d);
-      const wk = mondayOf(dt);
-      const blk = blockOf(dt.getDay());
-      if (!weeks[wk]) weeks[wk] = {};
-      if (!weeks[wk][idx]) weeks[wk][idx] = { blocks: new Set(), day: d };
-      weeks[wk][idx].blocks.add(blk);
-    }
-    Object.values(weeks).forEach(w => Object.keys(w).forEach(idx => {
-      const e = w[idx];
-      if (e.blocks.size > 1) {
-        add('error', 'Un bloque por semana', e.day,
-          `${shortName(idx)} hace ${[...e.blocks].map(b => BLOCK_NAME[b]).join(' y ')} en la misma semana`);
-      }
-    }));
-
-    // R9: bloques de 2 días con el mismo equipo (Lun-Mar y Mié-Jue)
-    for (let d = 1; d < dim; d++) {
-      const dow = new Date(y, m - 1, d).getDay();
-      if (dow !== 1 && dow !== 3) continue;
-      if (isSkipDay(y, m, d) || isSkipDay(y, m, d + 1)) continue;
-      const a = mainTeam(d), b = mainTeam(d + 1);
-      if (a >= 0 && b >= 0 && a !== b) {
-        add('warn', 'Bloques completos', d,
-          `${BLOCK_NAME[blockOf(dow)]} ${d}-${d + 1} partido entre ${shortName(a)} y ${shortName(b)}`);
-      }
-    }
-
-    // R10: rotación de bloque — mismo equipo, mismo bloque, dos semanas seguidas
-    const byBlock = {};
-    for (let d = 1; d <= dim; d++) {
-      const dt = new Date(y, m - 1, d);
-      const blk = blockOf(dt.getDay());
-      if (blk === 'weekend') continue;
-      const idx = mainTeam(d);
-      if (idx < 0) continue;
-      const wk = mondayOf(dt);
-      const prev = byBlock[blk + (wk - WEEK)];
-      if (prev === idx && !byBlock['_r' + blk + wk]) {
-        byBlock['_r' + blk + wk] = true;
-        add('warn', 'Rotación de bloque', d,
-          `${shortName(idx)} repite ${BLOCK_NAME[blk]} dos semanas seguidas`);
-      }
-      byBlock[blk + wk] = idx;
-    }
-
-    // R11: un equipo no repite finde hasta pasados 6 findes
-    const hist = rebuildHistoryFromMonths(y, m);
-    const seq = hist.recentWeekends.slice();
-    let lastGmat = hist.lastGmat;
-    for (let d = 1; d <= dim; d++) {
-      const dt = new Date(y, m - 1, d);
-      const sunAfterFeria = d === 1 && dt.getDay() === 0 && (m === 2 || m === 8);
-      if (sunAfterFeria) {
-        const idx = mainTeam(1);
-        if (idx >= 0) seq.push(idx);
-        const g = findGmatSlot(data['1']);
-        if (g) lastGmat = g.name;
-        continue;
-      }
-      if (dt.getDay() !== 6) continue;
-      const idx = mainTeam(d);
-      if (idx >= 0) {
-        const last = seq.lastIndexOf(idx);
-        if (last >= 0 && seq.length - last <= WEEKEND_RECENT_MIN_GAP) {
-          add('warn', 'Rotación de findes', d,
-            `${shortName(idx)} repite finde el sáb ${d}: lo hizo hace ${seq.length - last} finde(s) y tienen que pasar ${WEEKEND_RECENT_MIN_GAP}`);
-        }
-        seq.push(idx);
-      }
-      // R12: gestión de materiales en el finde, alternando ALVARO / MARTIN
-      const sat = findGmatSlot(data[String(d)]);
-      if (!isSkipDay(y, m, d)) {
-        if (!sat) add('warn', 'Gestión de materiales', d, `El sáb ${d} no tiene G. MAT.`);
-        else if (lastGmat && sat.name === lastGmat) {
-          add('warn', 'Gestión de materiales', d, `${sat.name} repite G. MAT. dos findes seguidos (sáb ${d})`);
-        }
-      }
-      if (d + 1 <= dim && !isSkipDay(y, m, d + 1)) {
-        const sun = findGmatSlot(data[String(d + 1)]);
-        if (!sun) add('warn', 'Gestión de materiales', d + 1, `El dom ${d + 1} no tiene G. MAT.`);
-        else if (sat && sun.name !== sat.name) {
-          add('info', 'Gestión de materiales', d + 1, `El finde ${d}-${d + 1} tiene G. MAT. distinto cada día`);
-        }
-      }
-      if (sat) lastGmat = sat.name;
-    }
-    if (new Date(y, m - 1, 1).getDay() === 0 && !isSkipDay(y, m, 1) && !findGmatSlot(data['1'])) {
-      add('warn', 'Gestión de materiales', 1, 'El dom 1 no tiene G. MAT.');
-    }
-
-  }
-
-  // === R7: reglas que el generador tuvo que aflojar ===
-  (opts.relaxLog || []).forEach(entry => {
-    add('info', 'Regla relajada', entry.days[0],
-      `Día(s) ${entry.days.join(', ')}: hubo que aflojar ${entry.rules.join(' + ')} para no dejarlos vacíos`);
-  });
-
-  issues.sort((a, b) =>
-    (VALIDATE_SEVERITY[a.severity] - VALIDATE_SEVERITY[b.severity]) || ((a.day || 0) - (b.day || 0)));
-
-  return {
-    y, m, issues, isFeriaMonth: (m === 1 || m === 7), isPostFeria: (m === 2 || m === 8),
-    errors: issues.filter(i => i.severity === 'error').length,
-    warns: issues.filter(i => i.severity === 'warn').length,
-    infos: issues.filter(i => i.severity === 'info').length,
-  };
-}
+function validateMonth(y, m, opts = {}) { return genMotor().validar(y, m, opts); }
 
 // Escapa texto antes de meterlo en innerHTML. Los nombres de personas son
 // editables por el usuario, así que no confiamos en su contenido.
