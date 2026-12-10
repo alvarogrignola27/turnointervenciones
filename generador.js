@@ -27,7 +27,7 @@
 (function (root) {
   'use strict';
 
-  const GEN_VERSION = '1';
+  const GEN_VERSION = '2';
 
   const MES_NAMES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
     'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
@@ -43,6 +43,18 @@
     feriaJud: 'turnos:feria_jud:',
   };
   const WEEKEND_RECENT_MIN_GAP = 6;
+  // Equipos por defecto (si la cuenta nunca configuró los suyos). Hasta 3 personas
+  // por equipo (a + b + opcional c); maxDays sólo cuenta con cupos manuales.
+  const DEFAULT_TEAMS = [
+    { a: 'Frias',     b: 'Echague',                  maxDays: 5 },
+    { a: 'Hidalgo',   b: 'Laporta',                  maxDays: 5 },
+    { a: 'Capdevila', b: 'Gomez',                    maxDays: 5 },
+    { a: 'Campi',     b: 'Montilla',                 maxDays: 4 },
+    { a: 'Sallas',    b: 'Ibañez',   c: 'Martinez',  maxDays: 4 },
+    { a: 'Cabeza',    b: 'Celina',                   maxDays: 4 },
+    { a: 'Milisenda', b: 'Diaz',                     maxDays: 4 }
+  ];
+
   const GESTION_MATERIALES = ['ALVARO', 'MARTIN'];
 
   const deepCopy = (obj) => JSON.parse(JSON.stringify(obj));
@@ -202,7 +214,7 @@
     function loadGenConfig() {
       const c = json(K.genConfig, null);
       if (c) return c;
-      return { teams: deepCopy(defaults.teams || []) };
+      return { teams: deepCopy(defaults.teams || DEFAULT_TEAMS) };
     }
     // v83: activado por defecto. Sólo queda apagado si alguien lo apagó a mano ('0').
     function loadAutoRotate() { return raw(K.autoRotate) !== '0'; }
@@ -1088,7 +1100,7 @@
   }
 
   root.TurnosGen = {
-    version: GEN_VERSION, motor, MES_NAMES, K, WEEKEND_RECENT_MIN_GAP, GESTION_MATERIALES,
+    version: GEN_VERSION, motor, MES_NAMES, DEFAULT_TEAMS, K, WEEKEND_RECENT_MIN_GAP, GESTION_MATERIALES,
     VALIDATE_RULES, VALIDATE_SEVERITY, teamKey, teamIdxForSlotFlexible, findGmatSlot, computeRotatedMaxes,
     easterDate, getArgentinaHolidays, nationalHolidayName,
   };

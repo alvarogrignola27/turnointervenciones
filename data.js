@@ -111,15 +111,8 @@ const ALL_OPTIONS = [...ROSTER, ...OTROS];
 // es exactamente lo que tienen los meses largos. Con esto cada equipo hace
 // 4 o 5 días al mes (mínimo 3 en casos excepcionales por feriados / feria).
 // La rotación automática se encarga de turnar quiénes tienen 5 cada mes.
-const DEFAULT_TEAMS = [
-  { a: 'Frias',     b: 'Echague',                  maxDays: 5 },
-  { a: 'Hidalgo',   b: 'Laporta',                  maxDays: 5 },
-  { a: 'Capdevila', b: 'Gomez',                    maxDays: 5 },
-  { a: 'Campi',     b: 'Montilla',                 maxDays: 4 },
-  { a: 'Sallas',    b: 'Ibañez',   c: 'Martinez',  maxDays: 4 },
-  { a: 'Cabeza',    b: 'Celina',                   maxDays: 4 },
-  { a: 'Milisenda', b: 'Diaz',                     maxDays: 4 }
-];
+// v96: viven en generador.js (TurnosGen.DEFAULT_TEAMS), compartido con el Centro de Control.
+const DEFAULT_TEAMS = TurnosGen.DEFAULT_TEAMS;
 
 // Color de equipo asignado a cada persona (configurable desde el menú)
 // Defaults coinciden con la distribución actual de equipos
