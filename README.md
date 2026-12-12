@@ -253,6 +253,9 @@ Uso personal. Modificar a gusto.
 
 ## 📜 Changelog
 
+### v97
+- **🎂 Cumpleaños con foto en el link compartido (opcional)**: si en el Centro de Control (Turnos → 🔗 Compartir) se prende *Mostrar cumpleaños en el link*, se publica `turnos:pub_cumples` (nombre, día y mes —sin año— y una foto chiquita). En el link el día tiene 🎂: tocándolo aparece la persona con su foto, y también sale arriba en el detalle del día. Apagado (lo normal), el link sigue sin cumpleaños como desde la v89.
+
 ### v96
 - Los **equipos por defecto** del generador también pasaron a `generador.js` (`TurnosGen.DEFAULT_TEAMS`): `data.js` los toma de ahí. Así el Centro de Control usa los mismos sin copiarlos.
 

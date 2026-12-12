@@ -2,7 +2,7 @@
 // Turnos de Intervenciones — App principal
 // ============================================================
 
-const APP_VERSION = '96';
+const APP_VERSION = '97';
 
 // Llamada por el código en index.html cuando el SW detecta una versión nueva
 // (a través de updatefound + statechange === 'installed'). Muestra:
@@ -416,8 +416,20 @@ function isHoliday(y, m, d) {
 // ---------- CUMPLEAÑOS (por persona) ----------
 // Storage: { "NombrePersona": "MM-DD", ... }
 let _birthdaysCache = null;
+// v97: cumpleaños publicados en el link (opcional, lo prende el Centro de Control):
+// turnos:pub_cumples = { "<Nombre en Turnos>": { md: "MM-DD", n: "Nombre a mostrar", f: "<foto chiquita>" } }
+const PUB_CUMPLES_KEY = 'turnos:pub_cumples';
+function loadPubCumples() {
+  try { const v = JSON.parse(lsGet(PUB_CUMPLES_KEY) || '{}'); return v && typeof v === 'object' ? v : {}; } catch { return {}; }
+}
 function loadBirthdays() {
   if (_birthdaysCache !== null) return _birthdaysCache;
+  if (isViewerLink()) {
+    // En el link sólo están los cumpleaños si se publicaron (sin año)
+    _birthdaysCache = {};
+    for (const [n, v] of Object.entries(loadPubCumples())) if (v && /^\d{2}-\d{2}$/.test(v.md)) _birthdaysCache[n] = v.md;
+    return _birthdaysCache;
+  }
   try {
     const raw = lsGet(BIRTHDAYS_KEY);
     if (raw === null) {
@@ -442,6 +454,47 @@ function saveBirthdays(b) {
     localStorage.setItem(BIRTHDAYS_KEY, JSON.stringify(b));
     scheduleCloudPush();
   } catch (e) { console.warn('Save birthdays error', e); }
+}
+function cumpleNombre(name) { const v = loadPubCumples()[name]; return (v && v.n) || name; }
+// Tarjetitas con foto + nombre de los que cumplen
+function birthdayCards(list) {
+  const pc = loadPubCumples();
+  const wrap = document.createElement('div');
+  wrap.className = 'bd-cards';
+  list.forEach(name => {
+    const v = pc[name] || {};
+    const c = document.createElement('div');
+    c.className = 'bd-card';
+    const foto = (typeof v.f === 'string' && /^data:image\/(jpeg|png|webp);base64,/.test(v.f)) ? v.f : null;
+    const av = document.createElement(foto ? 'img' : 'span');
+    av.className = 'bd-av';
+    if (foto) { av.src = foto; av.alt = ''; } else av.textContent = '🎂';
+    const tx = document.createElement('div');
+    tx.className = 'bd-tx';
+    const b = document.createElement('b'); b.textContent = cumpleNombre(name);
+    const s = document.createElement('span'); s.textContent = '🎂 ¡Feliz cumpleaños!';
+    tx.append(b, s);
+    c.append(av, tx);
+    wrap.appendChild(c);
+  });
+  return wrap;
+}
+function showBirthdayPopup(day, list) {
+  document.getElementById('bd-pop')?.remove();
+  const ov = document.createElement('div');
+  ov.id = 'bd-pop';
+  ov.className = 'bd-pop';
+  const box = document.createElement('div');
+  box.className = 'bd-pop-box';
+  const h = document.createElement('div');
+  h.className = 'bd-pop-t';
+  h.textContent = `🎂 Cumpleaños · ${day} de ${MES_NAMES[state.month - 1].toLowerCase()}`;
+  const x = document.createElement('button');
+  x.type = 'button'; x.className = 'bd-pop-x'; x.textContent = '✕'; x.setAttribute('aria-label', 'Cerrar');
+  box.append(x, h, birthdayCards(list));
+  ov.appendChild(box);
+  ov.addEventListener('click', (e) => { if (e.target === ov || e.target === x) ov.remove(); });
+  document.body.appendChild(ov);
 }
 function setBirthday(person, mmdd) {
   const b = loadBirthdays();
@@ -1712,9 +1765,11 @@ function isPublicShareKey(key) {
   if (key.startsWith('turnos:replacements:')) return true;        // reemplazos
   if (key === 'turnos:person_colors') return true;                // colores globales
   if (key.startsWith('turnos:person_colors_month:')) return true; // colores por mes
+  if (key === PUB_CUMPLES_KEY) return true;                       // v97: cumpleaños que se eligió publicar
   return false;
 }
 // v89: los cumpleaños ya NO se publican (dato personal que no hace falta para ver turnos).
+// v97: salvo turnos:pub_cumples, que arma el Centro de Control sólo si se prende "Mostrar cumpleaños en el link".
 // Explícitamente NUNCA: gen_password, gen_config, user_role, absences, birthdays, share_revoked,
 // firebase_config, hist:, gen_* (rotación, historial de equipos), masterPushTs.
 
@@ -3490,7 +3545,11 @@ function renderMonthView() {
       const bd = document.createElement('span');
       bd.className = 'bd-mark';
       bd.textContent = '🎂';
-      bd.title = 'Cumpleaños: ' + bdList.join(', ');
+      bd.title = 'Cumpleaños: ' + bdList.map(cumpleNombre).join(', ');
+      if (isViewerLink()) {
+        bd.classList.add('tap');
+        bd.addEventListener('click', (e) => { e.stopPropagation(); showBirthdayPopup(day, bdList); });
+      }
       el.appendChild(bd);
     }
 
@@ -4697,6 +4756,10 @@ function renderDetail() {
   headerRow.appendChild(closeBtn);
 
   card.appendChild(headerRow);
+
+  // v97: cumpleaños del día, con la foto si se publicó
+  const bdHoy = birthdaysOn(state.year, state.month, day);
+  if (bdHoy.length) card.appendChild(birthdayCards(bdHoy));
 
   // Bloque "Equipo de intervención + Apoyo" (sólo lectura)
   card.appendChild(buildDayInfoBlock(state.year, state.month, day, { useStateData: true }));
