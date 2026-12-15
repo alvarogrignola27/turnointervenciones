@@ -193,9 +193,27 @@ Una URL corta y fija que le podés mandar al equipo por WhatsApp (o pegar en la 
     },
     "public": {
       "$sid": {
-        ".read": true,
+        ".read": "data.child('_priv').val() !== true || (auth != null && (auth.uid === data.child('_owner').val() || (auth.token.email_verified === true && root.child('lectores').child(data.child('_owner').val()).child(auth.token.email.toLowerCase().replace('.', ',')).exists())))",
         ".write": "auth != null && $sid.length >= 14 && root.child('users').child(auth.uid).child('data').child('turnos:share_id').val() === $sid && (!data.exists() || data.child('_owner').val() === auth.uid)",
         ".validate": "newData.child('_owner').val() === auth.uid"
+      }
+    },
+    "lectores": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": "auth != null && auth.uid === $uid"
+      }
+    },
+    "accesos": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": "auth != null && auth.uid === $uid",
+        "$mail": {
+          ".write": "auth != null && auth.token.email_verified === true && auth.token.email.toLowerCase().replace('.', ',') === $mail && root.child('lectores').child($uid).child($mail).exists()",
+          "$dia": {
+            ".validate": "$dia.length === 10 && newData.hasChildren(['ts'])"
+          }
+        }
       }
     }
   }
@@ -203,6 +221,8 @@ Una URL corta y fija que le podés mandar al equipo por WhatsApp (o pegar en la 
 ```
 
 Lo importante de estas reglas: `users` sigue siendo **privado** (cada usuario sólo lee y escribe lo suyo), y `public` es de **lectura para cualquiera** pero sólo escribible por alguien con sesión iniciada. El visor lee sin loguearse; nadie puede modificar nada desde el link.
+
+**Link privado (v98).** Desde el Centro de Control (Turnos → 🔗 Compartir) se puede pasar el link a **privado**: el calendario publicado lleva `_priv: true` y las reglas de arriba sólo dejan leerlo a la cuenta dueña y a los mails anotados en `lectores/<uid de la cuenta>` (clave = mail en minúscula con `.` → `,`). Quien abre el link entra con su cuenta de Google; cada ingreso queda en `accesos/<uid>/<mail>/<AAAA-MM-DD>`. Para que ande, en Firebase Console del proyecto: *Authentication → Sign-in method → Google → Habilitar*, y en *Authentication → Settings → Authorized domains* tiene que estar `turnointervenciones.vercel.app`.
 
 **3. Generar el link.** 📤 Compartir → 🔗 Link de solo lectura → Copiar. Ya lo podés mandar.
 
@@ -252,6 +272,11 @@ Para repos privados, GitHub Pages cuesta plata. Alternativa gratis: Cloudflare P
 Uso personal. Modificar a gusto.
 
 ## 📜 Changelog
+
+### v98
+- 🔒 **Link privado con Google**: si el administrador lo pasa a privado desde el Centro de Control, quien abre el link tiene que entrar con su cuenta de Google y sólo ven el calendario los mails autorizados. Si la cuenta no está en la lista, avisa y deja entrar con otra. Abajo queda "👤 mail · Salir".
+- El visor usa su propia sesión, así no se mezcla con la cuenta de sincronización si se abre en el mismo teléfono.
+- Al republicar desde la app, el link sigue privado (`turnos:share_private`).
 
 ### v97
 - **🎂 Cumpleaños con foto en el link compartido (opcional)**: si en el Centro de Control (Turnos → 🔗 Compartir) se prende *Mostrar cumpleaños en el link*, se publica `turnos:pub_cumples` (nombre, día y mes —sin año— y una foto chiquita). En el link el día tiene 🎂: tocándolo aparece la persona con su foto, y también sale arriba en el detalle del día. Apagado (lo normal), el link sigue sin cumpleaños como desde la v89.

@@ -2172,6 +2172,22 @@ body.viewer-link #update-banner {
 .viewer-error b { font-size: 16px; color: #b91c1c; }
 .viewer-error span { font-size: 14px; }
 .viewer-error-hint { color: #6c6c70; font-size: 13px !important; }
+/* v98: link privado (entrar con Google) */
+.viewer-lock { font-size: 34px; line-height: 1; }
+.viewer-error b.viewer-ok { color: #1c1c1e; }
+.viewer-error b.viewer-mail { color: inherit; font-size: inherit; word-break: break-all; }
+.viewer-google {
+  align-self: center; margin-top: 8px; display: inline-flex; align-items: center; gap: 10px;
+  padding: 11px 20px; border-radius: 12px; border: 1px solid #d1d1d6; background: #fff;
+  font: inherit; font-size: 15px; font-weight: 600; color: #1c1c1e; cursor: pointer;
+  box-shadow: 0 1px 3px rgba(0,0,0,.08);
+}
+.viewer-google:disabled { opacity: .6; cursor: wait; }
+.viewer-google .g { font-weight: 800; color: #4285f4; font-size: 17px; }
+.viewer-user {
+  text-align: center; font-size: 12px; color: #6c6c70; padding: 10px 16px 18px; word-break: break-all;
+}
+.viewer-user a { color: #007aff; font-weight: 600; text-decoration: none; }
 
 /* ---------- Modal: link de solo lectura ---------- */
 .share-linkbox { display: flex; gap: 8px; margin: 4px 0 14px; }

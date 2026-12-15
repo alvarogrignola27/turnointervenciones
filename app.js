@@ -2,7 +2,7 @@
 // Turnos de Intervenciones — App principal
 // ============================================================
 
-const APP_VERSION = '97';
+const APP_VERSION = '98';
 
 // Llamada por el código en index.html cuando el SW detecta una versión nueva
 // (a través de updatefound + statechange === 'installed'). Muestra:
@@ -1755,6 +1755,7 @@ async function pushToCloud(opts = {}) {
 //   "public": { "$sid": { ".read": true, ".write": "auth != null" } }
 
 const SHARE_ID_KEY = 'turnos:share_id';
+const SHARE_PRIVATE_KEY = 'turnos:share_private';   // v98: '1' = el link pide entrar con Google
 
 // Claves que SÍ viajan al nodo público. Todo lo demás queda afuera por defecto:
 // si mañana se agrega una clave nueva, no se publica sola.
@@ -1861,6 +1862,9 @@ function buildPublicSnapshot() {
   // v92: lista de meses publicados, para que el visor diga "todavía no se publicó"
   const pubs = publishedMonths();
   if (pubs !== null) out._pub = JSON.stringify(pubs);
+  // v98: link privado (lo prende el Centro de Control). Las reglas sólo dejan leer
+  // el nodo a la cuenta dueña y a los mails anotados en lectores/<dueño>.
+  if (localStorage.getItem(SHARE_PRIVATE_KEY) === '1') out._priv = true;
   out._updatedAt = Date.now();
   // v81: dueño del nodo. Las reglas sólo dejan escribir a quien lo creó, así
   // nadie más puede pisar el calendario publicado (antes alcanzaba con estar
@@ -6405,11 +6409,16 @@ async function openShareLinkModal() {
       podés probar configuraciones tranquilo, nadie los ve hasta que los publiques.
       <div id="share-months" class="share-months">${shareMonthsHtml()}</div>
     </div>
-    <div class="share-note share-note-warn">
+    ${localStorage.getItem(SHARE_PRIVATE_KEY) === '1' ? `<div class="share-note">
+      <b>🔒 Link privado:</b> quien lo abra tiene que entrar con su cuenta de Google, y sólo
+      lo ven los mails autorizados. La lista se maneja desde el Centro de Control
+      (Turnos → 🔗 Compartir).
+    </div>` : `<div class="share-note share-note-warn">
       <b>Ojo:</b> cualquiera que tenga el link ve el calendario, sin contraseña.
       No se comparte tu configuración, contraseñas, ausencias ni cumpleaños — sólo
       turnos, reemplazos, feriados y colores. Compartilo sólo con gente de confianza.
-    </div>
+      Para que pida entrar con Google, pasalo a privado desde el Centro de Control.
+    </div>`}
     <div class="share-note">
       <b>¿Se filtró el link?</b> Cambialo: el viejo deja de andar para todos y hay que
       mandar el nuevo. Si usás el Centro de Control, conviene cambiarlo desde ahí
@@ -6503,9 +6512,27 @@ const FIREBASE_RULES_SNIPPET = `{
     },
     "public": {
       "$sid": {
-        ".read": true,
+        ".read": "data.child('_priv').val() !== true || (auth != null && (auth.uid === data.child('_owner').val() || (auth.token.email_verified === true && root.child('lectores').child(data.child('_owner').val()).child(auth.token.email.toLowerCase().replace('.', ',')).exists())))",
         ".write": "auth != null && $sid.length >= 14 && root.child('users').child(auth.uid).child('data').child('turnos:share_id').val() === $sid && (!data.exists() || data.child('_owner').val() === auth.uid)",
         ".validate": "newData.child('_owner').val() === auth.uid"
+      }
+    },
+    "lectores": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": "auth != null && auth.uid === $uid"
+      }
+    },
+    "accesos": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": "auth != null && auth.uid === $uid",
+        "$mail": {
+          ".write": "auth != null && auth.token.email_verified === true && auth.token.email.toLowerCase().replace('.', ',') === $mail && root.child('lectores').child($uid).child($mail).exists()",
+          "$dia": {
+            ".validate": "$dia.length === 10 && newData.hasChildren(['ts'])"
+          }
+        }
       }
     }
   }
@@ -6890,17 +6917,15 @@ async function bootViewer(payload) {
   const titleEl = document.getElementById('title');
   if (titleEl) titleEl.textContent = 'Cargando…';
 
-  const fail = (msg) => {
+  const pantalla = (html) => {
     const cal = document.getElementById('cal');
-    if (cal) {
-      cal.innerHTML = `<div class="viewer-error">
-        <b>No se pudo cargar el calendario</b>
-        <span>${escapeHtml(msg)}</span>
-        <span class="viewer-error-hint">Probá de nuevo con internet, o pedile al administrador un link nuevo.</span>
-      </div>`;
-    }
+    if (cal) cal.innerHTML = `<div class="viewer-error">${html}</div>`;
     if (titleEl) titleEl.textContent = 'Turnos';
   };
+  const fail = (msg) => pantalla(`
+        <b>No se pudo cargar el calendario</b>
+        <span>${escapeHtml(msg)}</span>
+        <span class="viewer-error-hint">Probá de nuevo con internet, o pedile al administrador un link nuevo.</span>`);
 
   if (typeof firebase === 'undefined') {
     fail('No se pudo cargar Firebase. Revisá tu conexión.');
@@ -6908,12 +6933,26 @@ async function bootViewer(payload) {
   }
 
   try {
-    const app = firebase.apps && firebase.apps.length
-      ? firebase.app() : firebase.initializeApp(payload.c);
-    const db = firebase.database(app);
-    // Lectura anónima del nodo público. Si las reglas no lo permiten, esto tira
-    // PERMISSION_DENIED y lo mostramos con un mensaje entendible.
-    const snap = await db.ref(`public/${payload.s}`).once('value');
+    // v98: app con nombre propio, así la sesión de Google del visor no se mezcla
+    // con la cuenta de sincronización (mail y contraseña) si es el mismo teléfono.
+    const app = (firebase.apps || []).find(a => a.name === 'visor') || firebase.initializeApp(payload.c, 'visor');
+    const auth = firebase.auth ? app.auth() : null;
+    const db = app.database();
+    if (auth) {
+      try { await auth.getRedirectResult(); } catch (e) { console.warn('[visor] redirect', e); }
+      await new Promise(r => { const off = auth.onAuthStateChanged(() => { off(); r(); }); });
+    }
+    const user = auth && auth.currentUser;
+
+    // v98: link privado → si la lectura se rechaza, se pide entrar con Google.
+    let snap;
+    try {
+      snap = await db.ref(`public/${payload.s}`).once('value');
+    } catch (e) {
+      const permiso = /permission/i.test(String((e && (e.code || e.message)) || ''));
+      if (permiso && auth) { viewerLogin(auth, user); return; }
+      throw e;
+    }
     const data = snap.val();
     if (!data) {
       fail('El link no tiene datos publicados todavía.');
@@ -6929,6 +6968,14 @@ async function bootViewer(payload) {
     renderFilters();
     wireUp();
 
+    if (user && user.email && data._priv) {
+      viewerUserChip(auth, user);
+      // Queda anotado el ingreso (el administrador ve la última vez desde el Centro de Control)
+      const d = new Date(), hoy = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      const mk = user.email.toLowerCase().replace(/\./g, ',');
+      if (data._owner) db.ref(`accesos/${data._owner}/${mk}/${hoy}`).set({ ts: Date.now() }).catch(() => {});
+    }
+
     // Escuchar cambios en vivo: si el admin republica, el visor se actualiza solo.
     db.ref(`public/${payload.s}`).on('value', (s) => {
       const v = s.val();
@@ -6940,6 +6987,9 @@ async function bootViewer(payload) {
       reloadCurrentMonth();
       rerenderActiveView();
       showToast('🔄 Calendario actualizado');
+    }, () => {
+      // Se cortó el permiso (el link pasó a privado o sacaron esta cuenta): se vuelve a pedir
+      setTimeout(() => location.reload(), 1500);
     });
   } catch (e) {
     console.error('Viewer boot failed:', e);
@@ -6948,5 +6998,60 @@ async function bootViewer(payload) {
       ? 'El link no tiene permisos de lectura. El administrador tiene que habilitar la lectura pública en Firebase.'
       : (e.message || 'Error desconocido'));
   }
+
+  // v98: pantalla de "link privado": entrar con Google, o avisar que esa cuenta no tiene acceso
+  function viewerLogin(auth, user) {
+    const mail = user && user.email;
+    pantalla(mail ? `
+        <div class="viewer-lock">🔒</div>
+        <b>Tu cuenta no tiene acceso</b>
+        <span>Entraste como <b class="viewer-mail">${escapeHtml(mail)}</b>, que no está en la lista de quién puede ver este calendario.</span>
+        <span class="viewer-error-hint">Pedile al administrador que te agregue con ese mail, o entrá con otra cuenta.</span>
+        <button class="viewer-google" type="button" data-vg="otra">Usar otra cuenta</button>` : `
+        <div class="viewer-lock">🔒</div>
+        <b class="viewer-ok">Este calendario es privado</b>
+        <span>Entrá con tu cuenta de Google para verlo. Sólo pueden entrar los mails que autorizó el administrador.</span>
+        <button class="viewer-google" type="button" data-vg="entrar"><span class="g">G</span> Entrar con Google</button>`);
+    const btn = document.querySelector('[data-vg]');
+    if (btn) btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      try {
+        if (btn.dataset.vg === 'otra') await auth.signOut();
+        await viewerGoogle(auth);
+        location.reload();
+      } catch (e) {
+        btn.disabled = false;
+        if (e && e.code !== 'auth/popup-closed-by-user' && e.code !== 'auth/cancelled-popup-request') showToast('No se pudo entrar: ' + (e.code || e.message));
+      }
+    });
+  }
+}
+
+async function viewerGoogle(auth) {
+  const prov = new firebase.auth.GoogleAuthProvider();
+  prov.setCustomParameters({ prompt: 'select_account' });
+  try {
+    await auth.signInWithPopup(prov);
+  } catch (e) {
+    // Navegadores que no dejan abrir la ventanita (WhatsApp, modo app): se entra por redirección
+    if (e && /popup-blocked|operation-not-supported|web-storage-unsupported/.test(e.code || '')) { await auth.signInWithRedirect(prov); await new Promise(() => {}); }
+    throw e;
+  }
+}
+
+function viewerUserChip(auth, user) {
+  if (document.getElementById('viewer-user')) return;
+  const el = document.createElement('div');
+  el.id = 'viewer-user';
+  el.className = 'viewer-user';
+  el.innerHTML = `<span>👤 ${escapeHtml(user.email)}</span> · <a href="#" data-vsalir>Salir</a>`;
+  el.querySelector('[data-vsalir]').addEventListener('click', async (ev) => {
+    ev.preventDefault();
+    await auth.signOut();
+    location.reload();
+  });
+  // Abajo del calendario (si no está, al final de la página)
+  const cal = document.getElementById('cal');
+  if (cal && cal.parentNode) cal.parentNode.insertBefore(el, cal.nextSibling); else document.body.appendChild(el);
 }
 boot();
