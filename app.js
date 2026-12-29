@@ -2,7 +2,7 @@
 // Turnos de Intervenciones — App principal
 // ============================================================
 
-const APP_VERSION = '100';
+const APP_VERSION = '101';
 
 // Llamada por el código en index.html cuando el SW detecta una versión nueva
 // (a través de updatefound + statechange === 'installed'). Muestra:
@@ -3637,7 +3637,7 @@ function renderMonthView() {
     numEl.textContent = day;
     el.appendChild(numEl);
     const ivs = ivDelDia(state.year, state.month, day);   // v100
-    if (ivs.length) { el.classList.add('iv-on'); const iv = document.createElement('div'); iv.className = 'iv-tag'; iv.innerHTML = `🚨${ivs.length > 1 ? ' ' + ivs.length : ''}<span> EN CURSO</span>`; el.appendChild(iv); }
+    if (ivs.length) { el.classList.add('iv-on'); const iv = document.createElement('div'); iv.className = 'iv-tag'; iv.innerHTML = `<span class="iv-lg">🚨 ${ivs.length > 1 ? ivs.length + ' INTERVENCIONES' : 'INTERVENCIÓN'} EN CURSO</span><span class="iv-ch">${ivs.length > 1 ? ivs.length + ' ' : ''}INTERV. EN&nbsp;CURSO</span>`; el.appendChild(iv); }
 
     // Marca de feriado / feria judicial
     if (isFeriado(state.year, state.month, day)) {

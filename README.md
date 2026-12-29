@@ -273,6 +273,9 @@ Uso personal. Modificar a gusto.
 
 ## 📜 Changelog
 
+### v101
+- 🚨 El día dice **INTERVENCIÓN EN CURSO** (en el celular, "INTERV. EN CURSO").
+
 ### v100
 - 🚨 **Intervención en curso**: cuando se carga en el Centro de Control, el día queda en rojo y arriba del calendario aparece el aviso con la hora y el equipo. Al finalizarla se va solo.
 - En la app (con la cuenta) se ve todo: dirección con mapa, jurisdicción, fiscalía y nota. En el link va la hora y el equipo; el tipo, la dirección y el mapa **sólo si el link es privado**. La fiscalía y la nota no se publican nunca.

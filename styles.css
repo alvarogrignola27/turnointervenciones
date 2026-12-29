@@ -2321,10 +2321,11 @@ body.viewer-link #update-banner {
 .iv-t i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #dc2626; margin-right: 7px; animation: ivl 1.3s infinite; }
 .iv-p { display: inline-block; border-radius: 6px; padding: 0 8px; font-weight: 650; font-size: 12.5px; margin: 1px 4px 1px 0; }
 .iv-map { display: inline-block; margin-top: 4px; color: #1f3a68; font-weight: 650; }
-.iv-tag { font-size: 9px; font-weight: 800; background: #dc2626; color: #fff; border-radius: 4px; padding: 1px 2px; margin-bottom: 2px; text-align: center; white-space: nowrap; overflow: hidden; }
+.iv-tag { font-size: 9px; font-weight: 800; background: #dc2626; color: #fff; border-radius: 4px; padding: 1px 2px; margin-bottom: 2px; text-align: center; line-height: 1.2; }
+.iv-ch { display: none; }
 .day.iv-on, .day.today.iv-on, .wk-day.iv-on { border-color: #dc2626 !important; box-shadow: inset 0 0 0 3px #dc2626; animation: ivc 1.5s infinite; }
 @keyframes ivl { 50% { opacity: .25; } }
 @keyframes ivc { 50% { box-shadow: inset 0 0 0 3px #fca5a5; } }
-@media (max-width: 640px) { .iv-tag span { display: none; } }
+@media (max-width: 640px) { .iv-tag { font-size: 7.5px; padding: 1px 0; letter-spacing: -.1px; } .iv-lg { display: none; } .iv-ch { display: inline; } }
 @media (min-width: 760px) { #iv-banner .iv-t { display: block; } #iv-banner .iv-card > div, #iv-banner .iv-map { display: inline-block; margin: 0 16px 0 0; } }
 @media (prefers-reduced-motion: reduce) { .iv-t i, .iv-on { animation: none !important; } }
