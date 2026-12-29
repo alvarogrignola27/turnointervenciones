@@ -273,6 +273,13 @@ Uso personal. Modificar a gusto.
 
 ## 📜 Changelog
 
+### v99
+- ☁️ **Sincronización con Google**: se entra una sola vez por dispositivo con "Entrar con Google", con el mismo mail de siempre (es la misma cuenta y los mismos datos). Mail y contraseña sigue estando, con **Olvidé la contraseña**.
+- 🔒 La contraseña ya no se guarda en el dispositivo: queda la sesión de Firebase.
+- 🧯 Si la contraseña está mal, lo dice claro (antes intentaba crear la cuenta y aparecía `email-already-in-use`).
+- 📦 Los cambios hechos sin conexión se suben al volver. Si la nube tenía otros más nuevos, queda la nube y un respaldo de lo del dispositivo para descargar.
+- ⚠️ Para entrar con Google desde el Centro de Control: Firebase → Authentication → Configuración → Dominios autorizados → `panellogistico.vercel.app`.
+
 ### v98
 - 🔒 **Link privado con Google**: si el administrador lo pasa a privado desde el Centro de Control, quien abre el link tiene que entrar con su cuenta de Google y sólo ven el calendario los mails autorizados. Si la cuenta no está en la lista, avisa y deja entrar con otra. Abajo queda "👤 mail · Salir".
 - El visor usa su propia sesión, así no se mezcla con la cuenta de sincronización si se abre en el mismo teléfono.

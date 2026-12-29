@@ -2,7 +2,7 @@
 // Turnos de Intervenciones — App principal
 // ============================================================
 
-const APP_VERSION = '98';
+const APP_VERSION = '99';
 
 // Llamada por el código en index.html cuando el SW detecta una versión nueva
 // (a través de updatefound + statechange === 'installed'). Muestra:
@@ -1436,7 +1436,7 @@ function loadFirebaseConfig() {
   // Si hay config guardada con email/password completos, usarla (gana lo local)
   try {
     const stored = JSON.parse(localStorage.getItem(FIREBASE_CONFIG_KEY) || 'null');
-    if (stored && stored.email && stored.password) return stored;
+    if (stored && stored.email && (stored.password || stored.sesion)) return stored;   // v99: con sesion no hace falta la contraseña
   } catch {}
   // Si NO hay email/password local pero SÍ hay creds embebidas en data.js,
   // usar las embebidas (auto-conexión para dispositivos nuevos)
@@ -1483,47 +1483,101 @@ function setSyncInlineStatus(status, msg) {
   console.log('[sync]', status, msg);
 }
 
-async function initFirebaseSync() {
-  setSyncInlineStatus('connecting', '🟡 Verificando configuración...');
-  const cfg = loadFirebaseConfig();
-  if (!cfg || !cfg.firebase || !cfg.email || !cfg.password) {
+// ---------- v99: entrar con Google (o con mail y contraseña) ----------
+// Se entra una sola vez por dispositivo: Firebase guarda la sesión y la contraseña ya NO se guarda.
+// Google y mail/contraseña llevan a la MISMA cuenta (mismo mail = mismo uid), así que los datos son los mismos.
+const SYNC_PEND_KEY = 'sync_pendiente';     // sin 'turnos:' para que no viaje a la nube
+const SYNC_RESPALDO_KEY = 'sync_respaldo';  // lo que tenía este dispositivo antes de bajar algo distinto
+async function prepararFirebase(cfg) {
+  const actual = (firebase.apps || []).find(a => a.name === '[DEFAULT]');
+  if (actual && actual.options && (actual.options.apiKey !== cfg.firebase.apiKey || actual.options.databaseURL !== cfg.firebase.databaseURL)) { await actual.delete(); _fbApp = null; }
+  if (!_fbApp) {
+    _fbApp = (firebase.apps || []).find(a => a.name === '[DEFAULT]') || firebase.initializeApp(cfg.firebase);
+    _fbAuth = firebase.auth();
+    _fbDb = firebase.database();
+  }
+  return new Promise(ok => { const off = _fbAuth.onAuthStateChanged(u => { setTimeout(() => off(), 0); ok(u); }); });
+}
+// Ventana de Google. Va directo desde el clic (si no, el navegador la bloquea).
+function entrarConGoogle() {
+  const prov = new firebase.auth.GoogleAuthProvider();
+  prov.setCustomParameters({ prompt: 'select_account' });
+  return _fbAuth.signInWithPopup(prov);
+}
+const clavesSync = () => Object.keys(localStorage).filter(k => k.startsWith('turnos:') && !k.startsWith('turnos:hist:') && k !== FIREBASE_CONFIG_KEY && k !== FIREBASE_LAST_SYNC_KEY);
+// Meses que en este dispositivo están distintos que en la nube
+function mesesDistintos(remoto) {
+  const es = k => /^turnos:(replacements:|feriado:|feria_jud:)?\d{4}-\d{2}$/.test(k), v = x => (x == null || x === '{}' ? '' : x), m = new Set();
+  [...clavesSync(), ...Object.keys(remoto)].filter(es).forEach(k => { if (v(localStorage.getItem(k)) !== v(remoto[k])) m.add(k.slice(-7)); });
+  return [...m].sort();
+}
+function guardarRespaldoSync(meses) {
+  const datos = {};
+  clavesSync().forEach(k => { try { datos[k.slice(STORAGE_PREFIX.length)] = JSON.parse(localStorage.getItem(k)); } catch {} });
+  try { localStorage.setItem(SYNC_RESPALDO_KEY, JSON.stringify({ ts: Date.now(), meses, datos })); return true; } catch (e) { console.warn('[sync] respaldo', e); return false; }
+}
+const listaMeses = l => l.slice(-3).map(k => k.slice(5) + '/' + k.slice(0, 4)).join(', ') + (l.length > 3 ? ` y ${l.length - 3} más` : '');
+function descargarRespaldoSync() {
+  const b = JSON.parse(localStorage.getItem(SYNC_RESPALDO_KEY) || 'null'); if (!b) return;
+  const a = document.createElement('a'), url = URL.createObjectURL(new Blob([JSON.stringify(b.datos, null, 2)], { type: 'application/json' }));
+  a.href = url; a.download = `turnos-respaldo-${new Date(b.ts).toISOString().slice(0, 10)}.json`; a.click(); URL.revokeObjectURL(url);
+}
+function explicarErrorSync(e) {
+  const c = (e && e.code) || '', m = (e && e.message) || '';
+  if (/invalid-credential|invalid-login|wrong-password|user-not-found|INVALID_LOGIN/i.test(c + m)) return 'La contraseña no coincide con ese mail.\nProbá con «Entrar con Google» usando ese mismo mail (es la misma cuenta), o tocá «Olvidé la contraseña».';
+  if (/email-already-in-use/.test(c)) return 'Ese mail ya tiene cuenta. Entrá con Google o tocá «Olvidé la contraseña».';
+  if (/popup-closed|cancelled-popup/.test(c)) return 'Se cerró la ventana de Google antes de terminar. Probá de nuevo.';
+  if (/popup-blocked|operation-not-supported|web-storage/.test(c)) return 'El navegador bloqueó la ventana de Google. Permití las ventanas emergentes para esta página, o entrá con mail y contraseña.';
+  if (/unauthorized-domain/.test(c)) return 'Este sitio no está autorizado para entrar con Google.\nFirebase → Authentication → Configuración → Dominios autorizados → agregá ' + location.hostname;
+  if (/operation-not-allowed/.test(c)) return 'Falta habilitar esa forma de entrar en Firebase → Authentication → Sign-in method.';
+  if (/api-key/.test(c)) return 'La API Key está mal. Revisala en Opciones avanzadas.';
+  if (/weak-password/.test(c)) return 'La contraseña tiene que tener al menos 6 caracteres.';
+  if (/too-many-requests/.test(c)) return 'Demasiados intentos. Esperá unos minutos, o entrá con Google.';
+  if (/network/.test(c)) return 'Sin conexión. Probá de nuevo con internet.';
+  if (/permission/i.test(c + m)) return 'La base rechazó el acceso. Revisá las reglas de Firebase (están en el README).';
+  return m || c || String(e);
+}
+
+// opts: { entrar: () => Promise } al tocar un botón; sin opts = al abrir la app, con la sesión guardada.
+async function initFirebaseSync(opts = {}) {
+  const cfg = opts.cfg || loadFirebaseConfig();
+  if (!cfg || !cfg.firebase || (!opts.entrar && !cfg.email)) {
     setSyncStatus('idle');
-    setSyncInlineStatus('idle', '⚪ Faltan datos para conectar');
+    setSyncInlineStatus('idle', '⚪ Sin conectar');
     return false;
   }
   if (typeof firebase === 'undefined') {
     setSyncStatus('error', '🔴 SDK no cargó');
-    setSyncInlineStatus('error',
-      '🔴 Firebase SDK no se cargó.\n' +
-      'Posibles causas:\n' +
-      '• Sin internet al abrir la app\n' +
-      '• Bloqueador de scripts activo\n' +
-      'Intentá: cerrar la app y volver a abrirla con internet.');
+    setSyncInlineStatus('error', '🔴 No se pudo cargar Firebase. Cerrá la app y volvé a abrirla con internet.');
     return false;
   }
   try {
-    setSyncInlineStatus('connecting', '🟡 Inicializando Firebase...');
-    if (!_fbApp) {
-      _fbApp = firebase.initializeApp(cfg.firebase);
-      _fbAuth = firebase.auth();
-      _fbDb = firebase.database();
-    }
-    setSyncInlineStatus('connecting', '🟡 Iniciando sesión con ' + cfg.email + '...');
-    let cred;
-    try {
-      cred = await _fbAuth.signInWithEmailAndPassword(cfg.email, cfg.password);
-    } catch (e) {
-      // Primera vez: crear cuenta
-      if (e.code === 'auth/user-not-found' ||
-          e.code === 'auth/invalid-login-credentials' ||
-          e.code === 'auth/invalid-credential') {
-        setSyncInlineStatus('connecting', '🟡 Primera vez. Creando cuenta...');
-        cred = await _fbAuth.createUserWithEmailAndPassword(cfg.email, cfg.password);
-      } else {
-        throw e;
+    setSyncStatus('connecting');
+    setSyncInlineStatus('connecting', '🟡 Conectando...');
+    let user;
+    if (opts.entrar) user = (await opts.entrar()).user;
+    else {
+      user = await prepararFirebase(cfg);
+      if (user && cfg.email && (user.email || '').toLowerCase() !== cfg.email.toLowerCase()) user = null;
+      if (!user && cfg.password) user = (await _fbAuth.signInWithEmailAndPassword(cfg.email, cfg.password)).user;
+      if (!user) {
+        setSyncStatus('error', '🔴 Volvé a entrar');
+        setSyncInlineStatus('error', '🔴 Se cerró la sesión de ' + cfg.email + '.\nTocá «Entrar con Google» para volver a conectar.');
+        return false;
       }
     }
-    _fbUser = cred.user;
+    const nodo = _fbDb.ref(`users/${user.uid}/data`);
+    if (opts.entrar) {
+      // Cuenta sin calendario: casi siempre es otro mail. No se sube nada sin preguntar.
+      const v = (await nodo.child('_timestamp').once('value')).val();
+      if (!v && !confirm(`La cuenta ${user.email} no tiene ningún calendario guardado.\n\n¿Es otra cuenta? Tocá Cancelar y entrá con la de siempre.\n\nAceptar = empezar a usar esta cuenta con los turnos de este dispositivo.`)) {
+        await _fbAuth.signOut(); setSyncStatus('idle');
+        setSyncInlineStatus('idle', '⚪ No se conectó. Entrá con la cuenta donde están los turnos.');
+        return false;
+      }
+    }
+    _fbUser = user;
+    saveFirebaseConfig({ firebase: cfg.firebase, email: user.email, sesion: true });
 
     // === PULL INICIAL BLOQUEANTE ===
     // Antes de habilitar pushes, descargamos lo que hay en la nube. Esto previene
@@ -1531,19 +1585,26 @@ async function initFirebaseSync() {
     // datos buenos que ya están en la nube. Si la nube tiene datos: aplicarlos
     // primero. Si está vacía: nada que pullear, igual marcamos initialSyncDone.
     setSyncInlineStatus('connecting', '🟡 Descargando datos iniciales de la nube...');
-    let pullOk = false;
+    let pullOk = false, subirPend = false, respaldo = null;
     try {
       const initSnap = await _fbDb.ref(`users/${_fbUser.uid}/data`).once('value');
       const initData = initSnap.val();
-      if (initData && initData._timestamp) {
-        // Hay datos remotos válidos → aplicarlos antes de habilitar pushes
+      const pend = localStorage.getItem(SYNC_PEND_KEY) === '1', ultimo = parseInt(localStorage.getItem(FIREBASE_LAST_SYNC_KEY) || '0');
+      if (initData && initData._timestamp && pend && ultimo && initData._timestamp <= ultimo) {
+        // v99: quedaron cambios sin subir (sin internet, o se cerró la app) y la nube no cambió: se suben
+        subirPend = true;
+      } else if (initData && initData._timestamp) {
+        // Hay datos remotos válidos → aplicarlos antes de habilitar pushes.
+        // v99: si acá había algo distinto que se puede perder, queda un respaldo para descargar.
+        if ((pend || opts.entrar) && ultimo) { const ms = mesesDistintos(initData); if (ms.length && guardarRespaldoSync(ms)) respaldo = ms; }
+        localStorage.removeItem(SYNC_PEND_KEY);
         applyRemoteData(initData);
         localStorage.setItem(FIREBASE_LAST_SYNC_KEY, String(initData._timestamp));
         // v62: si la nube tiene master timestamp, guardarlo localmente
         if (initData._masterTimestamp) {
           localStorage.setItem(MASTER_PUSH_KEY, String(initData._masterTimestamp));
         }
-      }
+      } else if (opts.entrar) subirPend = true;   // cuenta sin calendario, ya confirmado
       // Si no hay datos remotos, queda el local intacto (probablemente sea el
       // primer dispositivo del usuario y va a poblar la nube cuando edite algo)
       pullOk = true;
@@ -1561,7 +1622,9 @@ async function initFirebaseSync() {
     setupRemoteListener();
     if (pullOk) {
       setSyncStatus('connected');
-      setSyncInlineStatus('connected', '🟢 Conectado como ' + _fbUser.email);
+      setSyncInlineStatus('connected', '🟢 Conectado como ' + _fbUser.email + (respaldo ? `\n📦 Este dispositivo tenía distinto: ${listaMeses(respaldo)}. Quedó lo de la nube; lo de acá lo podés descargar más abajo.` : ''));
+      if (subirPend) await pushToCloud();
+      renderSyncSettings();
     } else {
       setSyncStatus('error', '🔴 Pull inicial falló');
       setSyncInlineStatus('error',
@@ -1572,23 +1635,8 @@ async function initFirebaseSync() {
     return pullOk;
   } catch (e) {
     console.error('Firebase init error:', e);
-    const errCode = e.code || 'error';
-    let hint = '';
-    if (errCode === 'auth/operation-not-allowed') {
-      hint = '\n\n👉 Habilitá "Email/Password" en\nFirebase → Authentication → Sign-in method';
-    } else if (errCode === 'auth/invalid-api-key' || errCode === 'auth/api-key-not-valid' || errCode.includes('api-key')) {
-      hint = '\n\n👉 La API Key está mal. Copiala de nuevo del Firebase Console.';
-    } else if (errCode === 'auth/weak-password') {
-      hint = '\n\n👉 La contraseña tiene que tener al menos 6 caracteres.';
-    } else if (errCode === 'auth/wrong-password') {
-      hint = '\n\n👉 Contraseña incorrecta para ese mail.';
-    } else if (errCode === 'PERMISSION_DENIED' || (e.message && e.message.includes('Permission'))) {
-      hint = '\n\n👉 Configurá las Database Rules. Mirá el README.';
-    } else if (errCode === 'auth/network-request-failed') {
-      hint = '\n\n👉 Sin conexión. Probá de nuevo con internet.';
-    }
-    setSyncStatus('error', `🔴 ${errCode}`);
-    setSyncInlineStatus('error', `🔴 ${errCode}\n${e.message || ''}${hint}`);
+    setSyncStatus('error', opts.entrar ? '🔴 No se conectó' : '🔴 Volvé a entrar');
+    setSyncInlineStatus('error', '🔴 ' + explicarErrorSync(e));
     return false;
   }
 }
@@ -1596,6 +1644,7 @@ async function initFirebaseSync() {
 function setupRemoteListener() {
   if (!_fbUser || !_fbDb) return;
   const ref = _fbDb.ref(`users/${_fbUser.uid}/data`);
+  ref.off();
   ref.on('value', (snap) => {
     const data = snap.val();
     if (!data || !data._timestamp) return;
@@ -1686,6 +1735,8 @@ function applyRemoteData(data) {
 
 function scheduleCloudPush() {
   if (_suppressNextPush) return;
+  if (isViewerLink()) return;
+  localStorage.setItem(SYNC_PEND_KEY, '1');   // v99: se borra recién cuando el cambio llegó a la nube
   if (!_fbUser || !_fbDb) return;
   // CRÍTICO: no pushear nada hasta que el primer pull haya terminado.
   // Esto previene que un dispositivo nuevo pise la nube con su estado local vacío.
@@ -1727,6 +1778,7 @@ async function pushToCloud(opts = {}) {
     if (existingMaster) data._masterTimestamp = parseInt(existingMaster, 10);
   }
   try {
+    localStorage.removeItem(SYNC_PEND_KEY);   // si se edita mientras sube, vuelve a quedar pendiente
     await _fbDb.ref(`users/${_fbUser.uid}/data`).set(data);
     localStorage.setItem(FIREBASE_LAST_SYNC_KEY, String(data._timestamp));
     setSyncStatus('connected');
@@ -1738,6 +1790,7 @@ async function pushToCloud(opts = {}) {
     if (opts.force) _initialPullSucceeded = true;
   } catch (e) {
     console.error('Push to cloud failed:', e);
+    localStorage.setItem(SYNC_PEND_KEY, '1');
     setSyncStatus('error', `🔴 ${e.message}`);
   }
 }
@@ -1999,7 +2052,7 @@ async function forcePushToCloud() {
 // este es "EL calendario bueno" y los nuevos siempre lo descargan primero.
 async function saveCalendarAsMaster() {
   if (!_fbUser || !_fbDb) {
-    alert('Primero tenés que conectar Firebase desde ⚙️ Ajustes → Sincronización en la nube.');
+    alert('Primero tenés que entrar desde ⚙️ Ajustes → Sincronización en la nube.');
     return;
   }
   const msg =
@@ -2037,6 +2090,7 @@ async function disconnectSync() {
   _initialPullSucceeded = false; // v62: idem
   saveFirebaseConfig(null);
   localStorage.removeItem(FIREBASE_LAST_SYNC_KEY);
+  localStorage.removeItem(SYNC_PEND_KEY);
   setSyncStatus('idle');
   showToast('Sincronización desconectada');
 }
@@ -3124,7 +3178,16 @@ function renderSyncSettings() {
   document.getElementById('fb-dburl').value = cfg.firebase?.databaseURL || '';
   document.getElementById('fb-projectid').value = cfg.firebase?.projectId || '';
   document.getElementById('fb-email').value = cfg.email || '';
-  document.getElementById('fb-password').value = cfg.password || '';
+  document.getElementById('fb-password').value = '';
+  const con = !!_fbUser;
+  document.getElementById('sync-entrar').classList.toggle('hidden', con);
+  document.querySelector('#sync-modal .modal-footer').classList.toggle('hidden', !con);
+  if (con && !document.getElementById('sync-inline-status').classList.contains('connected')) setSyncInlineStatus('connected', '🟢 Conectado como ' + _fbUser.email);
+  const b = JSON.parse(localStorage.getItem(SYNC_RESPALDO_KEY) || 'null'), bt = document.getElementById('sync-respaldo');
+  bt.classList.toggle('hidden', !b);
+  if (b) bt.textContent = `📦 Descargar respaldo del ${new Date(b.ts).toLocaleDateString('es-AR')} (${listaMeses(b.meses)})`;
+  // Firebase queda listo de antemano: la ventana de Google tiene que abrirse en el mismo clic
+  if (!con && !_fbApp && typeof firebase !== 'undefined' && cfg.firebase?.apiKey) prepararFirebase(cfg).catch(e => console.warn('[sync]', e));
 }
 function isToday(y, m, d) {
   return y === today.getFullYear() && m === today.getMonth() + 1 && d === today.getDate();
@@ -6803,36 +6866,37 @@ function wireUp() {
   // Modal de sincronización
   document.getElementById('sync-modal-close').addEventListener('click', closeSyncSettings);
   document.querySelector('#sync-modal .modal-backdrop').addEventListener('click', closeSyncSettings);
-  document.getElementById('sync-connect').addEventListener('click', async () => {
-    setSyncInlineStatus('connecting', '🟡 Empezando conexión...');
-    const cfg = {
-      firebase: {
-        apiKey: document.getElementById('fb-apikey').value.trim(),
-        authDomain: document.getElementById('fb-authdomain').value.trim(),
-        databaseURL: document.getElementById('fb-dburl').value.trim(),
-        projectId: document.getElementById('fb-projectid').value.trim(),
-      },
-      email: document.getElementById('fb-email').value.trim(),
-      password: document.getElementById('fb-password').value,
-    };
-    if (!cfg.firebase.apiKey || !cfg.firebase.databaseURL || !cfg.email || !cfg.password) {
-      setSyncInlineStatus('error', '🔴 Faltan datos obligatorios.\nRevisá: API Key, Database URL, Email y Password.');
-      return;
-    }
-    saveFirebaseConfig(cfg);
-    const ok = await initFirebaseSync();
-    if (ok) {
-      // Empuje inicial de datos
-      setSyncInlineStatus('syncing', '🔵 Subiendo datos al servidor...');
-      try {
-        await pushToCloud();
-        setSyncInlineStatus('connected', '🟢 ¡Listo! Datos sincronizados.\nYa podés cerrar este modal.');
-        showToast('🟢 Sincronización activa');
-      } catch (e) {
-        setSyncInlineStatus('error', `🔴 Error subiendo datos:\n${e.message}`);
-      }
-    }
+  const cfgForm = () => ({ firebase: {
+    apiKey: document.getElementById('fb-apikey').value.trim(),
+    authDomain: document.getElementById('fb-authdomain').value.trim(),
+    databaseURL: document.getElementById('fb-dburl').value.trim(),
+    projectId: document.getElementById('fb-projectid').value.trim(),
+  } });
+  const mailForm = () => document.getElementById('fb-email').value.trim();
+  const conectar = async (entrar, btn) => {
+    btn.disabled = true;
+    try { if (await initFirebaseSync({ cfg: cfgForm(), entrar })) showToast('🟢 Sincronización activa'); } finally { btn.disabled = false; }
+  };
+  document.getElementById('sync-google').addEventListener('click', (e) => {
+    const cfg = cfgForm(), listo = _fbApp && _fbApp.options && _fbApp.options.apiKey === cfg.firebase.apiKey;
+    conectar(listo ? entrarConGoogle : () => prepararFirebase(cfg).then(entrarConGoogle), e.currentTarget);
   });
+  const conPass = (metodo) => (e) => {
+    const mail = mailForm(), pass = document.getElementById('fb-password').value;
+    if (!mail || !pass) { setSyncInlineStatus('error', '🔴 Completá el mail y la contraseña.'); return; }
+    conectar(async () => { await prepararFirebase(cfgForm()); return _fbAuth[metodo](mail, pass); }, e.currentTarget);
+  };
+  document.getElementById('sync-connect').addEventListener('click', conPass('signInWithEmailAndPassword'));
+  document.getElementById('sync-crear').addEventListener('click', conPass('createUserWithEmailAndPassword'));
+  document.getElementById('sync-olvide').addEventListener('click', async () => {
+    const mail = mailForm();
+    if (!mail) { setSyncInlineStatus('error', '🔴 Escribí tu mail y volvé a tocar «Olvidé la contraseña».'); return; }
+    try {
+      await prepararFirebase(cfgForm()); _fbAuth.languageCode = 'es'; await _fbAuth.sendPasswordResetEmail(mail);
+      setSyncInlineStatus('syncing', `📧 Te mandamos un mail a ${mail} para poner una contraseña nueva. Fijate también en Spam.`);
+    } catch (e) { setSyncInlineStatus('error', '🔴 ' + explicarErrorSync(e)); }
+  });
+  document.getElementById('sync-respaldo').addEventListener('click', descargarRespaldoSync);
 
   // Botón de test del SDK
   document.getElementById('sync-test-sdk').addEventListener('click', () => {
@@ -6853,6 +6917,7 @@ function wireUp() {
   document.getElementById('sync-disconnect').addEventListener('click', async () => {
     if (!confirm('Desconectar sincronización? Tus datos seguirán en este dispositivo.')) return;
     await disconnectSync();
+    renderSyncSettings();
     setSyncInlineStatus('idle', '⚪ Desconectado');
   });
   document.getElementById('sync-force-pull').addEventListener('click', forcePullFromCloud);

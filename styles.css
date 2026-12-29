@@ -2301,3 +2301,14 @@ body.viewer-link #update-banner {
 .bd-pop-t { font-weight: 700; font-size: 15px; margin: 0 28px 12px 2px; color: #831843; }
 .bd-pop-x { position: absolute; top: 8px; right: 8px; border: 0; background: #f1f5f9; border-radius: 50%; width: 30px; height: 30px; font-size: 14px; cursor: pointer; }
 .bd-pop .bd-av { width: 72px; height: 72px; }
+
+/* v99: ventana de sincronización */
+.sync-google { width: 100%; margin: 4px 0 0; justify-content: center; min-height: 46px; }
+.sync-nota { font-size: 12px; color: #6c6c70; margin: 8px 2px; line-height: 1.4; }
+.sync-det { border: 1px solid #e3e3e8; border-radius: 12px; padding: 0 12px; }
+.sync-det[open] { padding-bottom: 12px; }
+.sync-det summary { cursor: pointer; padding: 11px 0; font-size: 13px; font-weight: 600; color: #3a3a3c; }
+.sync-det label { margin-bottom: 10px; }
+.sync-det .modal-btn { width: 100%; margin-top: 6px; }
+.sync-link { display: block; width: 100%; margin-top: 8px; padding: 6px; border: 0; background: none; color: #1f3a68; font: inherit; font-size: 12.5px; text-decoration: underline; cursor: pointer; }
+#sync-modal .hidden { display: none !important; }
