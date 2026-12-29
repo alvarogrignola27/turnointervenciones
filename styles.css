@@ -2329,3 +2329,9 @@ body.viewer-link #update-banner {
 @media (max-width: 640px) { .iv-tag { font-size: 7.5px; padding: 1px 0; letter-spacing: -.1px; } .iv-lg { display: none; } .iv-ch { display: inline; } }
 @media (min-width: 760px) { #iv-banner .iv-t { display: block; } #iv-banner .iv-card > div, #iv-banner .iv-map { display: inline-block; margin: 0 16px 0 0; } }
 @media (prefers-reduced-motion: reduce) { .iv-t i, .iv-on { animation: none !important; } }
+
+/* v102: quién está en la intervención y quién va si surge otro hecho */
+.iv-fuera .di-team { opacity: .38; }
+.iv-g { display: inline-block; margin-left: 6px; border-radius: 6px; padding: 1px 7px; background: #fee2e2; color: #991b1b; letter-spacing: 0; text-transform: none; }
+.di-section.iv-sigue { border: 2px solid #16a34a; background: #f0fdf4; border-radius: 12px; padding: 9px 10px; }
+.iv-gn { font-size: 13px; font-weight: 700; color: #166534; margin-bottom: 7px; }

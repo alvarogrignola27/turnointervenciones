@@ -2,7 +2,7 @@
 // Turnos de Intervenciones — App principal
 // ============================================================
 
-const APP_VERSION = '101';
+const APP_VERSION = '102';
 
 // Llamada por el código en index.html cuando el SW detecta una versión nueva
 // (a través de updatefound + statechange === 'installed'). Muestra:
@@ -1929,6 +1929,24 @@ function ivTarjeta(x, conDia) {
     ${eq.length ? `<div>👥 ${x.ok ? 'Fue' : 'Le toca a'}: ${eq.map(n => `<span class="iv-p" style="background:${e(colorFor(n))};color:${e(textColorFor(n))}">${e(n)}</span>`).join('')}</div>` : ''}
     ${x.dir ? `<div>📍 ${e(x.dir)}</div>` : ''}${x.juris ? `<div>🚓 ${e(x.juris)}</div>` : ''}${x.fis ? `<div>⚖️ Fiscalía: ${e(x.fis)}</div>` : ''}${x.nota ? `<div>📝 ${e(x.nota)}</div>` : ''}
     ${lugar ? `<a class="iv-map" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(lugar)}" target="_blank" rel="noopener">🗺 Abrir en el mapa</a>` : ''}</div>`;
+}
+// v102: el equipo que está en la intervención queda transparente y se resalta el que va si surge otro hecho
+// (sólo en el turno que corre ahora, que va de 7 a 7).
+function ivMarcarEquipos(y, m, d, equipos) {
+  const t = new Date(Date.now() - 7 * 36e5), ahora = t.getFullYear() === y && t.getMonth() + 1 === m && t.getDate() === d;
+  const fuera = (ahora ? ivEnCurso() : ivDelDia(y, m, d)).flatMap(x => Array.isArray(x.eq) ? x.eq : []);
+  if (!fuera.length) return;
+  let sigue = false;
+  equipos.forEach(([sec, lbl, nombres]) => {
+    const l = nombres.filter(Boolean); if (!l.length) return;
+    if (l.some(n => fuera.includes(n))) {
+      sec.classList.add('iv-fuera');
+      const g = document.createElement('span'); g.className = 'iv-g'; g.textContent = '🚨 En intervención'; lbl.appendChild(g);
+    } else if (ahora && !sigue) {
+      sigue = true; sec.classList.add('iv-sigue');
+      const g = document.createElement('div'); g.className = 'iv-gn'; g.textContent = '➡️ Si surge otro hecho, van ellos'; lbl.after(g);
+    }
+  });
 }
 // Aviso arriba del calendario, en cualquier vista. Tocarlo lleva al día.
 function renderIvBanner() {
@@ -4550,6 +4568,10 @@ function buildDayInfoBlock(y, m, d, opts = {}) {
     team2.appendChild(addBtn);
   }
   block.appendChild(sec2);
+  ivMarcarEquipos(y, m, d, [
+    [sec1, lbl1, [...(teamSlot || []), thirdMember && thirdMember.name, ...interventionReps.map(r => r.replacement)]],
+    [sec2, lbl2, [...((apoyo && apoyo.team) || []), ...apoyoReps.map(r => r.replacement)]],
+  ]);
 
   // Reemplazos del APOYO: van debajo del bloque de Apoyo
   if (apoyoReps.length > 0) {

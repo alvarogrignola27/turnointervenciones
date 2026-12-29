@@ -273,6 +273,9 @@ Uso personal. Modificar a gusto.
 
 ## 📜 Changelog
 
+### v102
+- ➡️ **Si surge otro hecho, se ve quién va**: en el detalle del día, el equipo que está en la intervención queda transparente y el de apoyo se resalta en verde. También en el link.
+
 ### v101
 - 🚨 El día dice **INTERVENCIÓN EN CURSO** (en el celular, "INTERV. EN CURSO").
 
