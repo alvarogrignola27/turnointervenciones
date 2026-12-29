@@ -2,7 +2,7 @@
 // Turnos de Intervenciones — App principal
 // ============================================================
 
-const APP_VERSION = '99';
+const APP_VERSION = '100';
 
 // Llamada por el código en index.html cuando el SW detecta una versión nueva
 // (a través de updatefound + statechange === 'installed'). Muestra:
@@ -1903,6 +1903,51 @@ function hasEmbeddedPublicConfig() {
   return !!(c && c.apiKey && c.databaseURL);
 }
 
+// v100: intervenciones en curso. Las carga el Centro de Control en turnos:iv_curso (privada, viaja con la cuenta):
+//   [{id, ini, dia (día del turno, de 7 a 7), eq, ok (equipo confirmado), lleg, t, dir, juris, lat, lng, fis, nota}]
+// Al link va recortada (turnos:pub_iv): hora y equipo; tipo, dirección y mapa SÓLO si el link es privado.
+// Fiscalía y nota, nunca. Es lo mismo que ivPublicas() del Centro de Control: si cambia una, cambiar la otra.
+const IV_KEY = 'turnos:iv_curso', PUB_IV_KEY = 'turnos:pub_iv';
+function publicIv() {
+  let l = []; try { l = JSON.parse(localStorage.getItem(IV_KEY) || '[]'); } catch {}
+  if (!Array.isArray(l) || !l.length) return null;
+  const campos = ['id', 'ini', 'dia', 'eq', 'ok', ...(localStorage.getItem(SHARE_PRIVATE_KEY) === '1' ? ['lleg', 't', 'dir', 'juris', 'lat', 'lng'] : [])];
+  return JSON.stringify(l.map(x => Object.fromEntries(campos.filter(k => x[k] != null).map(k => [k, x[k]]))));
+}
+function ivEnCurso() {
+  let l = []; try { l = JSON.parse(lsGet(isViewerLink() ? PUB_IV_KEY : IV_KEY) || '[]'); } catch {}
+  // Con más de 2 días es un aviso viejo que quedó en este dispositivo
+  return Array.isArray(l) ? l.filter(x => x && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(x.ini) && Date.now() - new Date(x.ini) < 48 * 36e5) : [];
+}
+const ivDelDia = (y, m, d) => ivEnCurso().filter(x => (x.dia || x.ini.slice(0, 10)) === `${monthKeyOf(y, m)}-${String(d).padStart(2, '0')}`);
+function ivHace(x) { const m = Math.max(0, Math.round((Date.now() - new Date(x.ini)) / 6e4)); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ' ' + m % 60 : ''}`; }
+function ivTarjeta(x, conDia) {
+  const e = escapeHtml, eq = Array.isArray(x.eq) ? x.eq : [], f = x.ini.slice(0, 10), hora = x.ini.slice(11) + (x.dia && f !== x.dia ? ` del ${+f.slice(8)}/${+f.slice(5, 7)}` : '');
+  const lugar = Number.isFinite(x.lat) && Number.isFinite(x.lng) ? `${x.lat},${x.lng}` : x.dir ? x.dir + (/tucum/i.test(x.dir) ? '' : ', Tucumán') : '';
+  return `<div class="iv-card"${conDia ? ` data-ivdia="${e(x.dia || f)}"` : ''}><b class="iv-t"><i></i>Intervención en curso${x.t ? ' · ' + e(x.t) : ''}</b>
+    <div>🕐 ${e(hora)} · hace <b>${ivHace(x)}</b>${x.lleg ? ` · llegaron ${e(String(x.lleg).slice(11))}` : ''}</div>
+    ${eq.length ? `<div>👥 ${x.ok ? 'Fue' : 'Le toca a'}: ${eq.map(n => `<span class="iv-p" style="background:${e(colorFor(n))};color:${e(textColorFor(n))}">${e(n)}</span>`).join('')}</div>` : ''}
+    ${x.dir ? `<div>📍 ${e(x.dir)}</div>` : ''}${x.juris ? `<div>🚓 ${e(x.juris)}</div>` : ''}${x.fis ? `<div>⚖️ Fiscalía: ${e(x.fis)}</div>` : ''}${x.nota ? `<div>📝 ${e(x.nota)}</div>` : ''}
+    ${lugar ? `<a class="iv-map" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(lugar)}" target="_blank" rel="noopener">🗺 Abrir en el mapa</a>` : ''}</div>`;
+}
+// Aviso arriba del calendario, en cualquier vista. Tocarlo lleva al día.
+function renderIvBanner() {
+  let el = document.getElementById('iv-banner'); const l = ivEnCurso();
+  if (!el) {
+    if (!l.length) return;
+    el = document.createElement('div'); el.id = 'iv-banner';
+    const pr = document.querySelector('.main-area .primary'); if (!pr) return; pr.insertBefore(el, pr.firstChild);
+    el.addEventListener('click', ev => {
+      const c = ev.target.closest('[data-ivdia]'); if (!c || ev.target.closest('a')) return;
+      const [y, m, d] = c.dataset.ivdia.split('-').map(Number);
+      state.year = y; state.month = m; state.day = d; if (state.view === 'month') state.selectedDay = d;
+      reloadCurrentMonth(); rerenderActiveView(); renderFilters(); if (state.view === 'month') renderDetail();
+    });
+  }
+  const h = l.map(x => ivTarjeta(x, true)).join(''); if (el.innerHTML !== h) el.innerHTML = h;
+}
+setInterval(renderIvBanner, 30000);
+
 function buildPublicSnapshot() {
   const out = {};
   for (let i = 0; i < localStorage.length; i++) {
@@ -1915,6 +1960,7 @@ function buildPublicSnapshot() {
   // v92: lista de meses publicados, para que el visor diga "todavía no se publicó"
   const pubs = publishedMonths();
   if (pubs !== null) out._pub = JSON.stringify(pubs);
+  const iv = publicIv(); if (iv) out[PUB_IV_KEY] = iv;   // v100
   // v98: link privado (lo prende el Centro de Control). Las reglas sólo dejan leer
   // el nodo a la cuenta dueña y a los mails anotados en lectores/<dueño>.
   if (localStorage.getItem(SHARE_PRIVATE_KEY) === '1') out._priv = true;
@@ -3590,6 +3636,8 @@ function renderMonthView() {
     numEl.className = 'day-num';
     numEl.textContent = day;
     el.appendChild(numEl);
+    const ivs = ivDelDia(state.year, state.month, day);   // v100
+    if (ivs.length) { el.classList.add('iv-on'); const iv = document.createElement('div'); iv.className = 'iv-tag'; iv.innerHTML = `🚨${ivs.length > 1 ? ' ' + ivs.length : ''}<span> EN CURSO</span>`; el.appendChild(iv); }
 
     // Marca de feriado / feria judicial
     if (isFeriado(state.year, state.month, day)) {
@@ -3767,6 +3815,7 @@ function renderWeekView() {
     const dow = date.getDay();
     if (dow === 0 || dow === 6) card.classList.add('weekend');
     if (isToday(y, m, d)) card.classList.add('today');
+    if (ivDelDia(y, m, d).length) card.classList.add('iv-on');
     if (state.day === d && state.month === m && state.year === y) card.classList.add('selected');
     if (isFeriado(y, m, d)) card.classList.add('feriado');
     if (isFeriaJud(y, m, d)) card.classList.add('feria-jud');
@@ -4828,6 +4877,8 @@ function renderDetail() {
   const bdHoy = birthdaysOn(state.year, state.month, day);
   if (bdHoy.length) card.appendChild(birthdayCards(bdHoy));
 
+  ivDelDia(state.year, state.month, day).forEach(x => card.insertAdjacentHTML('beforeend', ivTarjeta(x)));   // v100
+
   // Bloque "Equipo de intervención + Apoyo" (sólo lectura)
   card.appendChild(buildDayInfoBlock(state.year, state.month, day, { useStateData: true }));
 
@@ -4915,6 +4966,7 @@ function switchView(view) {
 }
 
 function rerenderActiveView() {
+  renderIvBanner();
   if (state.view === 'month') renderMonthView();
   else if (state.view === 'week') renderWeekView();
   else renderDayView();
@@ -7045,13 +7097,15 @@ async function bootViewer(payload) {
     db.ref(`public/${payload.s}`).on('value', (s) => {
       const v = s.val();
       if (!v || v._updatedAt === VIEWER_SNAPSHOT._updatedAt) return;
+      const ivAntes = ivEnCurso().map(x => x.id);
       VIEWER_SNAPSHOT = v;
       _birthdaysCache = null;
       _personColorsCache = null;
       _personColorsMonthCache = {};
       reloadCurrentMonth();
       rerenderActiveView();
-      showToast('🔄 Calendario actualizado');
+      if (state.selectedDay !== null) renderDetail();
+      showToast(ivEnCurso().some(x => !ivAntes.includes(x.id)) ? '🚨 Hay una intervención en curso' : '🔄 Calendario actualizado');
     }, () => {
       // Se cortó el permiso (el link pasó a privado o sacaron esta cuenta): se vuelve a pedir
       setTimeout(() => location.reload(), 1500);

@@ -273,6 +273,11 @@ Uso personal. Modificar a gusto.
 
 ## 📜 Changelog
 
+### v100
+- 🚨 **Intervención en curso**: cuando se carga en el Centro de Control, el día queda en rojo y arriba del calendario aparece el aviso con la hora y el equipo. Al finalizarla se va solo.
+- En la app (con la cuenta) se ve todo: dirección con mapa, jurisdicción, fiscalía y nota. En el link va la hora y el equipo; el tipo, la dirección y el mapa **sólo si el link es privado**. La fiscalía y la nota no se publican nunca.
+- Claves: `turnos:iv_curso` (privada, de la cuenta) y `turnos:pub_iv` (la recortada que va al link).
+
 ### v99
 - ☁️ **Sincronización con Google**: se entra una sola vez por dispositivo con "Entrar con Google", con el mismo mail de siempre (es la misma cuenta y los mismos datos). Mail y contraseña sigue estando, con **Olvidé la contraseña**.
 - 🔒 La contraseña ya no se guarda en el dispositivo: queda la sesión de Firebase.

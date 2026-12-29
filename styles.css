@@ -2312,3 +2312,19 @@ body.viewer-link #update-banner {
 .sync-det .modal-btn { width: 100%; margin-top: 6px; }
 .sync-link { display: block; width: 100%; margin-top: 8px; padding: 6px; border: 0; background: none; color: #1f3a68; font: inherit; font-size: 12.5px; text-decoration: underline; cursor: pointer; }
 #sync-modal .hidden { display: none !important; }
+
+/* v100: intervención en curso (la carga el Centro de Control) */
+#iv-banner .iv-card { cursor: pointer; margin-bottom: 8px; }
+.iv-card { background: #fff; border: 1px solid #fecaca; border-left: 5px solid #dc2626; border-radius: 12px; padding: 10px 12px; font-size: 13px; line-height: 1.6; color: #3a3a3c; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+.detail-card .iv-card { margin: 4px 0 12px; background: #fffafa; }
+.iv-t { font-size: 14px; color: #991b1b; }
+.iv-t i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #dc2626; margin-right: 7px; animation: ivl 1.3s infinite; }
+.iv-p { display: inline-block; border-radius: 6px; padding: 0 8px; font-weight: 650; font-size: 12.5px; margin: 1px 4px 1px 0; }
+.iv-map { display: inline-block; margin-top: 4px; color: #1f3a68; font-weight: 650; }
+.iv-tag { font-size: 9px; font-weight: 800; background: #dc2626; color: #fff; border-radius: 4px; padding: 1px 2px; margin-bottom: 2px; text-align: center; white-space: nowrap; overflow: hidden; }
+.day.iv-on, .day.today.iv-on, .wk-day.iv-on { border-color: #dc2626 !important; box-shadow: inset 0 0 0 3px #dc2626; animation: ivc 1.5s infinite; }
+@keyframes ivl { 50% { opacity: .25; } }
+@keyframes ivc { 50% { box-shadow: inset 0 0 0 3px #fca5a5; } }
+@media (max-width: 640px) { .iv-tag span { display: none; } }
+@media (min-width: 760px) { #iv-banner .iv-t { display: block; } #iv-banner .iv-card > div, #iv-banner .iv-map { display: inline-block; margin: 0 16px 0 0; } }
+@media (prefers-reduced-motion: reduce) { .iv-t i, .iv-on { animation: none !important; } }
