@@ -2335,3 +2335,11 @@ body.viewer-link #update-banner {
 .iv-g { display: inline-block; margin-left: 6px; border-radius: 6px; padding: 1px 7px; background: #fee2e2; color: #991b1b; letter-spacing: 0; text-transform: none; }
 .di-section.iv-sigue { border: 2px solid #16a34a; background: #f0fdf4; border-radius: 12px; padding: 9px 10px; }
 .iv-gn { font-size: 13px; font-weight: 700; color: #166534; margin-bottom: 7px; }
+
+/* v103: intervenciones ya cargadas (rojo claro; la que está en curso sigue en rojo fuerte) */
+.iv-ok { font-size: 9.5px; font-weight: 700; background: #fecaca; color: #991b1b; border-radius: 4px; padding: 1px 3px; margin-top: 2px; text-align: center; line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.iv-ok.iv-ch { display: none; }
+.day .iv-tag { margin: 2px 0 0; }
+.iv-card.iv-hecha { border-color: #e1e3e8; border-left-color: #fca5a5; }
+.detail-card .iv-card.iv-hecha { background: #fafafa; }
+@media (max-width: 640px) { .iv-ok { font-size: 9px; } .iv-ok.iv-lg { display: none; } .iv-ok.iv-ch { display: block; } .wk-day .iv-ok.iv-lg { display: block; font-size: 11px; } .wk-day .iv-ok.iv-ch { display: none; } }

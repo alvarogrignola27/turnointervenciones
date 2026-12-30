@@ -273,6 +273,11 @@ Uso personal. Modificar a gusto.
 
 ## 📜 Changelog
 
+### v103
+- 🚓 **Intervenciones cargadas**: el calendario muestra, en rojo claro y debajo del equipo, las intervenciones ya cargadas de los últimos 12 meses. Al tocar el día se ve el detalle. Las manda el Centro de Control.
+- En el link van sólo las de meses publicados: hora y equipo; el tipo, la dirección y el mapa **sólo si el link es privado**. La fiscalía y el legajo no se publican nunca.
+- Claves: `turnos:iv_carg` (privada, de la cuenta) y `turnos:pub_carg` (la recortada que va al link).
+
 ### v102
 - ➡️ **Si surge otro hecho, se ve quién va**: en el detalle del día, el equipo que está en la intervención queda transparente y el de apoyo se resalta en verde. También en el link.
 

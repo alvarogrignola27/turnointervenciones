@@ -2,7 +2,7 @@
 // Turnos de Intervenciones — App principal
 // ============================================================
 
-const APP_VERSION = '102';
+const APP_VERSION = '103';
 
 // Llamada por el código en index.html cuando el SW detecta una versión nueva
 // (a través de updatefound + statechange === 'installed'). Muestra:
@@ -1914,6 +1914,39 @@ function publicIv() {
   const campos = ['id', 'ini', 'dia', 'eq', 'ok', ...(localStorage.getItem(SHARE_PRIVATE_KEY) === '1' ? ['lleg', 't', 'dir', 'juris', 'lat', 'lng'] : [])];
   return JSON.stringify(l.map(x => Object.fromEntries(campos.filter(k => x[k] != null).map(k => [k, x[k]]))));
 }
+// v103: intervenciones YA CARGADAS (últimos 12 meses). Las manda el Centro de Control en turnos:iv_carg (privada):
+//   [{dia (día del turno), f (fecha real), h (hora), eq, t, lleg, fin, dir, juris, lat, lng, fis, leg}]
+// Al link (turnos:pub_carg) sólo las de meses publicados: hora y equipo; tipo, llegada, fin, dirección y mapa SÓLO si es
+// privado. Fiscalía y legajo, nunca. Igual que cargPublicas() del Centro de Control: si cambia una, cambiar la otra.
+const CARG_KEY = 'turnos:iv_carg', PUB_CARG_KEY = 'turnos:pub_carg';
+function leerCarg(raw) { try { const l = JSON.parse(raw || '[]'); return Array.isArray(l) ? l.filter(x => x && x.dia) : []; } catch { return []; } }
+function publicCarg() {
+  const campos = ['dia', 'f', 'h', 'eq', ...(localStorage.getItem(SHARE_PRIVATE_KEY) === '1' ? ['t', 'lleg', 'fin', 'dir', 'juris', 'lat', 'lng'] : [])];
+  const l = leerCarg(localStorage.getItem(CARG_KEY)).filter(x => isMonthPublished(x.dia.slice(0, 7)));
+  return l.length ? JSON.stringify(l.map(x => Object.fromEntries(campos.filter(k => x[k] != null).map(k => [k, x[k]])))) : null;
+}
+let _cargRaw = null, _cargPor = {};
+function cargDelDia(y, m, d) {
+  const raw = lsGet(isViewerLink() ? PUB_CARG_KEY : CARG_KEY) || '';
+  if (raw !== _cargRaw) { _cargRaw = raw; _cargPor = {}; leerCarg(raw).forEach(x => { (_cargPor[x.dia] = _cargPor[x.dia] || []).push(x); }); }
+  return _cargPor[`${monthKeyOf(y, m)}-${String(d).padStart(2, '0')}`] || [];
+}
+// En la casilla, debajo del equipo: tipo y hora (en el celular, sólo la cantidad)
+function cargChips(l) {
+  if (!l.length) return '';
+  const txt = x => `${x.t ? String(x.t).split(' · ')[0] : 'Intervención'}${x.h ? ' ' + x.h : ''}`, t = escapeHtml(l.map(txt).join('\n'));
+  return (l.length > 3 ? l.slice(0, 2) : l).map(x => `<div class="iv-ok iv-lg" title="${t}">🚓 ${escapeHtml(txt(x))}</div>`).join('')
+    + (l.length > 3 ? `<div class="iv-ok iv-lg" title="${t}">＋${l.length - 2} más</div>` : '') + `<div class="iv-ok iv-ch">🚓 ${l.length}</div>`;
+}
+function cargTarjeta(x) {
+  const e = escapeHtml, eq = Array.isArray(x.eq) ? x.eq : [], f = String(x.f || x.dia);
+  const lugar = Number.isFinite(x.lat) && Number.isFinite(x.lng) ? `${x.lat},${x.lng}` : x.dir ? x.dir + (/tucum/i.test(x.dir) ? '' : ', Tucumán') : '';
+  return `<div class="iv-card iv-hecha"><b class="iv-t">🚓 ${e(x.t || 'Intervención')}</b>
+    <div>🕐 ${x.h ? `<b>${e(x.h)}</b>` : 'Sin hora cargada'}${f !== x.dia ? ` del ${+f.slice(8)}/${+f.slice(5, 7)}` : ''}${x.lleg ? ` · llegaron ${e(x.lleg)}` : ''}${x.fin ? ` · terminó ${e(x.fin)}` : ''}</div>
+    <div>👥 ${eq.length ? 'Fue: ' + eq.map(n => `<span class="iv-p" style="background:${e(colorFor(n))};color:${e(textColorFor(n))}">${e(n)}</span>`).join('') : 'Sin equipo cargado'}</div>
+    ${x.dir ? `<div>📍 ${e(x.dir)}</div>` : ''}${x.juris ? `<div>🚓 ${e(x.juris)}</div>` : ''}${x.fis ? `<div>⚖️ Fiscalía: ${e(x.fis)}</div>` : ''}${x.leg ? `<div>📁 Legajo: ${e(x.leg)}</div>` : ''}
+    ${lugar ? `<a class="iv-map" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(lugar)}" target="_blank" rel="noopener">🗺 Abrir en el mapa</a>` : ''}</div>`;
+}
 function ivEnCurso() {
   let l = []; try { l = JSON.parse(lsGet(isViewerLink() ? PUB_IV_KEY : IV_KEY) || '[]'); } catch {}
   // Con más de 2 días es un aviso viejo que quedó en este dispositivo
@@ -1979,6 +2012,7 @@ function buildPublicSnapshot() {
   const pubs = publishedMonths();
   if (pubs !== null) out._pub = JSON.stringify(pubs);
   const iv = publicIv(); if (iv) out[PUB_IV_KEY] = iv;   // v100
+  const carg = publicCarg(); if (carg) out[PUB_CARG_KEY] = carg;   // v103
   // v98: link privado (lo prende el Centro de Control). Las reglas sólo dejan leer
   // el nodo a la cuenta dueña y a los mails anotados en lectores/<dueño>.
   if (localStorage.getItem(SHARE_PRIVATE_KEY) === '1') out._priv = true;
@@ -3655,7 +3689,7 @@ function renderMonthView() {
     numEl.textContent = day;
     el.appendChild(numEl);
     const ivs = ivDelDia(state.year, state.month, day);   // v100
-    if (ivs.length) { el.classList.add('iv-on'); const iv = document.createElement('div'); iv.className = 'iv-tag'; iv.innerHTML = `<span class="iv-lg">🚨 ${ivs.length > 1 ? ivs.length + ' INTERVENCIONES' : 'INTERVENCIÓN'} EN CURSO</span><span class="iv-ch">${ivs.length > 1 ? ivs.length + ' ' : ''}INTERV. EN&nbsp;CURSO</span>`; el.appendChild(iv); }
+    if (ivs.length) el.classList.add('iv-on');
 
     // Marca de feriado / feria judicial
     if (isFeriado(state.year, state.month, day)) {
@@ -3774,6 +3808,10 @@ function renderMonthView() {
     // v88: el reemplazo bien a la vista — el que entra en lugar del original
     // (borde rojo punteado y ⇄) y una franja "⇄ Martinez x Ibañez" abajo.
     if (reps.length > 0) marcarReemplazos(el, reps, slots, { swap: true });
+
+    // v103: las intervenciones van al final, así los equipos quedan alineados en toda la semana
+    if (ivs.length) { const iv = document.createElement('div'); iv.className = 'iv-tag'; iv.innerHTML = `<span class="iv-lg">🚨 ${ivs.length > 1 ? ivs.length + ' INTERVENCIONES' : 'INTERVENCIÓN'} EN CURSO</span><span class="iv-ch">${ivs.length > 1 ? ivs.length + ' ' : ''}INTERV. EN&nbsp;CURSO</span>`; el.appendChild(iv); }
+    el.insertAdjacentHTML('beforeend', cargChips(cargDelDia(state.year, state.month, day)));
 
     el.addEventListener('click', () => {
       // Si cambiamos a otro día, cerrar el panel "Gestionar día"
@@ -3916,6 +3954,8 @@ function renderWeekView() {
       marcarReemplazos(slotsEl, wkReps, slots, { swap: false });
     }
 
+    slotsEl.insertAdjacentHTML('beforeend', cargChips(cargDelDia(y, m, d)));   // v103
+
     // Click en la tarjeta abre vista día (pero los selects no propagan)
     card.addEventListener('click', () => {
       // v77 fix: una semana puede cruzar dos meses (ej: lun 29/09 – dom 05/10).
@@ -3977,6 +4017,7 @@ function renderDayView() {
   card.appendChild(header);
 
   // Bloque "Equipo de intervención + Apoyo" (mismo helper que en panel del Mes)
+  cargDelDia(y, m, d).forEach(x => card.insertAdjacentHTML('beforeend', cargTarjeta(x)));   // v103
   card.appendChild(buildDayInfoBlock(y, m, d));
 
   // Nota v62: las secciones "Gestión de materiales" y "Otros" se removieron
@@ -4900,6 +4941,7 @@ function renderDetail() {
   if (bdHoy.length) card.appendChild(birthdayCards(bdHoy));
 
   ivDelDia(state.year, state.month, day).forEach(x => card.insertAdjacentHTML('beforeend', ivTarjeta(x)));   // v100
+  cargDelDia(state.year, state.month, day).forEach(x => card.insertAdjacentHTML('beforeend', cargTarjeta(x)));   // v103
 
   // Bloque "Equipo de intervención + Apoyo" (sólo lectura)
   card.appendChild(buildDayInfoBlock(state.year, state.month, day, { useStateData: true }));
